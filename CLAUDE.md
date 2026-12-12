@@ -40,7 +40,7 @@ same time, so a world must never break or depend on another one.
 | Folder | What | Who may use it |
 |---|---|---|
 | `worlds/<id>/` | one world: `<id>.tscn` (root scene), `<id>.gd`, and all its own files | only that world |
-| `worlds/lobby/` | the start: stone island with the doors to all worlds | — |
+| `worlds/lobby/` | the start: stone island with the doors to all worlds; flagstone floor with moss (`lobby_floor.gdshader`), eight stone arches round the edge (`lobby_rock.gdshader`), `-- --world=lobby --lobbyshots=<dir>` = screenshots | — |
 | `worlds/shadow/` | moonlit meadow: grass, wind, crows, beetles, meteor, fireflies, lake | — |
 | `worlds/monster/` | "City of Life": the bound god on a crumbled mountain; reached through the password door in the lobby (right of the start) | — |
 | `worlds/highsea/` | open sea and a drifting clinker rowboat: Gerstner waves (`waves.gd`, shared by shader and boat), wind, see-through water (refraction, absorption, shafts, fish), F1 = storm (rain, lightning, synthesized sound), F2 = a giant passes below; co-op shares one sea (wave clock, boat, storm; lowest peer id leads); left door in the lobby | — |

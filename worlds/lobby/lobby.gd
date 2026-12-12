@@ -1,11 +1,18 @@
 extends Node3D
-## The lobby: a round stone island floating under the stars, lit by torches
-## and a fire bowl in the middle. Around its edge stand the doors to the
-## worlds (Portal): Shadow, and sealed ones for worlds still to come.
+## The lobby: a round island of old flagstones floating under the stars, ringed
+## by eight mossy stone arches, lit by torches on the pillars and a fire bowl
+## in the middle. In front of the arches stand the doors to the worlds.
 ## Everything but the environment, the moon and the player is built here.
 
 const RADIUS := 12.0
 const DOOR_RING := 9.0
+## The arcade's pillars stand on the wall, between the arches.
+const ARCH_RING := 11.45
+const ARCHES := 8
+const PILLAR_H := 3.2
+const PILLAR_W := 0.9
+const FLOOR_SHADER := preload("res://worlds/lobby/lobby_floor.gdshader")
+const ROCK_SHADER := preload("res://worlds/lobby/lobby_rock.gdshader")
 ## Doors around the ring: angle (degrees, 0 = straight ahead from the start), world, glow, sealed.
 const DOORS := [
 	[0.0, "shadow", Color(0.45, 0.62, 1.0), false],
@@ -27,9 +34,7 @@ func _ready() -> void:
 	FX.moon_light = moon
 	_build_island()
 	_build_parapet()
-	for i in 8:
-		var a := TAU * (i + 0.5) / 8.0
-		_torch(Vector3(sin(a), 0.0, -cos(a)) * (RADIUS - 0.7), 2.1, 0.9)
+	_build_arcade()
 	_fire_bowl()
 	for d in DOORS:
 		var a := deg_to_rad(d[0])
@@ -52,6 +57,10 @@ func _ready() -> void:
 			t.name = "DoorTests"
 			t.dir = a.trim_prefix("--doorshots=")
 			get_tree().root.add_child.call_deferred(t) # outlives the world
+		if a.begins_with("--lobbyshots="):
+			var s := preload("res://worlds/lobby/lobby_shots.gd").new()
+			s.dir = a.trim_prefix("--lobbyshots=")
+			add_child.call_deferred(s)
 
 
 ## The door to City of Life: locked, the password opens it.
@@ -116,19 +125,14 @@ func make_room(other: Vector3) -> void:
 	player.reset_physics_interpolation()
 
 
-func _stone(color: Color, scale := 0.25) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = color
-	m.roughness = 0.95
-	var tex := NoiseTexture2D.new()
-	var n := FastNoiseLite.new()
-	n.frequency = 0.05
-	n.fractal_octaves = 4
-	tex.noise = n
-	tex.seamless = true
-	m.albedo_texture = tex
-	m.uv1_triplanar = true
-	m.uv1_scale = Vector3.ONE * scale
+## Weathered stone with moss on what faces up (lobby_rock.gdshader).
+func _rock(tint := 1.0, moss := 1.0, grain := 1.0) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = ROCK_SHADER
+	m.set_shader_parameter("stone_a", Color(0.40, 0.39, 0.37) * tint)
+	m.set_shader_parameter("stone_b", Color(0.27, 0.27, 0.29) * tint)
+	m.set_shader_parameter("moss_amount", moss)
+	m.set_shader_parameter("grain_scale", grain)
 	return m
 
 
@@ -147,7 +151,10 @@ func _build_island() -> void:
 	top.bottom_radius = RADIUS
 	top.height = 0.6
 	top.radial_segments = 96
-	_mesh(top, _stone(Color(0.33, 0.32, 0.34), 0.35), Vector3(0.0, -0.3, 0.0))
+	var floor_mat := ShaderMaterial.new()
+	floor_mat.shader = FLOOR_SHADER
+	floor_mat.set_shader_parameter("outer_radius", RADIUS - 0.45)
+	_mesh(top, floor_mat, Vector3(0.0, -0.3, 0.0))
 	# The rock it was cut from, tapering into the dark below.
 	var under := CylinderMesh.new()
 	under.top_radius = RADIUS - 0.2
@@ -155,7 +162,7 @@ func _build_island() -> void:
 	under.height = 9.0
 	under.radial_segments = 48
 	under.rings = 6
-	_mesh(under, _stone(Color(0.2, 0.19, 0.2), 0.12), Vector3(0.0, -0.6 - 4.5, 0.0))
+	_mesh(under, _rock(0.6, 0.5, 0.35), Vector3(0.0, -0.6 - 4.5, 0.0))
 	var body := StaticBody3D.new()
 	add_child(body)
 	var cs := CollisionShape3D.new()
@@ -186,7 +193,7 @@ func _build_parapet() -> void:
 	wall.inner_radius = RADIUS - 0.45
 	wall.outer_radius = RADIUS
 	wall.rings = 96
-	var mi := _mesh(wall, _stone(Color(0.28, 0.27, 0.29), 0.5), Vector3(0.0, 0.2, 0.0))
+	var mi := _mesh(wall, _rock(0.85, 1.2), Vector3(0.0, 0.2, 0.0))
 	mi.scale = Vector3(1.0, 2.2, 1.0)
 	var body := StaticBody3D.new()
 	add_child(body)
@@ -202,29 +209,138 @@ func _build_parapet() -> void:
 		body.add_child(cs)
 
 
-func _torch(at: Vector3, height: float, energy: float) -> void:
-	var post := CylinderMesh.new()
-	post.top_radius = 0.09
-	post.bottom_radius = 0.13
-	post.height = height
-	_mesh(post, _stone(Color(0.22, 0.2, 0.2), 0.6), at + Vector3.UP * height * 0.5)
-	var cup := CylinderMesh.new()
-	cup.top_radius = 0.2
-	cup.bottom_radius = 0.1
-	cup.height = 0.18
+## Eight round stone arches on pillars around the edge, each framing a
+## view out into the night (and the door standing in front of it).
+func _build_arcade() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1234
+	var mat := _rock()
+	var body := StaticBody3D.new()
+	body.name = "Arcade"
+	add_child(body)
+	var chord := 2.0 * ARCH_RING * sin(PI / ARCHES)
+	var spring := PILLAR_H + 0.25 # top of the impost block
+	var r_in := (chord - PILLAR_W) * 0.5
+	for i in ARCHES:
+		# a pillar between two arches: plinth, four drums, impost
+		var a := TAU * (i + 0.5) / ARCHES
+		var dir := Vector3(sin(a), 0.0, -cos(a))
+		var pillar := Node3D.new()
+		pillar.position = dir * ARCH_RING
+		pillar.rotation.y = -a
+		add_child(pillar)
+		_block(pillar, Vector3(1.2, 0.35, 1.05), Vector3(0, 0.175, 0), mat, rng, 0.0)
+		var y := 0.35
+		var n := 4
+		var bh := (PILLAR_H - 0.35) / n
+		for k in n:
+			_block(pillar, Vector3(PILLAR_W, bh - 0.015, 0.8), Vector3(0, y + bh * 0.5, 0), mat, rng, 0.03)
+			y += bh
+		_block(pillar, Vector3(1.15, 0.25, 1.0), Vector3(0, PILLAR_H + 0.125, 0), mat, rng, 0.0)
+		var cs := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(1.2, spring, 1.05)
+		cs.shape = box
+		cs.position = pillar.position + Vector3.UP * spring * 0.5
+		cs.rotation.y = -a
+		body.add_child(cs)
+		_sconce(dir * (ARCH_RING - 0.62) + Vector3.UP * 2.35, -dir, 0.9)
+		# the arch over the gap to the next pillar
+		var m := TAU * (i + 1) / ARCHES
+		var arch := MeshInstance3D.new()
+		arch.mesh = _arch_mesh(r_in, 0.72, 0.8, 15, rng)
+		arch.material_override = mat
+		arch.position = Vector3(sin(m), 0.0, -cos(m)) * ARCH_RING * cos(PI / ARCHES) + Vector3.UP * spring
+		arch.rotation.y = -m
+		add_child(arch)
+	# a few stones that fell long ago, by the wall
+	for k in 7:
+		var a := rng.randf() * TAU
+		var r := rng.randf_range(RADIUS - 1.6, RADIUS - 0.8)
+		var s := rng.randf_range(0.18, 0.4)
+		var b := _block(self, Vector3(s * 1.4, s, s), Vector3(sin(a), 0.0, -cos(a)) * r + Vector3.UP * s * 0.35, mat, rng, 0.0)
+		b.rotation = Vector3(rng.randf_range(-0.3, 0.3), rng.randf() * TAU, rng.randf_range(-0.3, 0.3))
+
+
+## One cut block, a little crooked.
+func _block(parent: Node, size: Vector3, pos: Vector3, mat: Material, rng: RandomNumberGenerator, jitter: float) -> MeshInstance3D:
+	var box := BoxMesh.new()
+	box.size = size * Vector3(rng.randf_range(0.97, 1.03), 1.0, rng.randf_range(0.97, 1.03))
+	var off := Vector3(rng.randf_range(-jitter, jitter), 0.0, rng.randf_range(-jitter, jitter))
+	var mi := _mesh(box, mat, pos + off, parent)
+	mi.rotation.y = rng.randf_range(-jitter, jitter)
+	return mi
+
+
+## A semicircular arch of wedge stones (voussoirs) in the local XY plane,
+## springing at y = 0 from x = ±r_in, with a raised keystone in the middle.
+## Each stone gets its own vertex colour (the shader tints by it).
+func _arch_mesh(r_in: float, depth: float, thick: float, count: int, rng: RandomNumberGenerator) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var gap := 0.008 / r_in
+	for i in count:
+		var key := i == int(count / 2.0)
+		var a0 := PI * i / count + gap
+		var a1 := PI * (i + 1) / count - gap
+		var ro := r_in + depth + (0.16 if key else rng.randf_range(-0.04, 0.04))
+		var z := thick * 0.5 + (0.06 if key else rng.randf_range(-0.025, 0.025))
+		var ri := r_in + (-0.03 if key else rng.randf_range(-0.01, 0.01))
+		var p: Array[Vector2] = [Vector2(cos(a0), sin(a0)) * ri, Vector2(cos(a1), sin(a1)) * ri,
+			Vector2(cos(a1), sin(a1)) * ro, Vector2(cos(a0), sin(a0)) * ro]
+		var f: Array[Vector3] = []
+		var b: Array[Vector3] = []
+		for q in p:
+			f.append(Vector3(q.x, q.y, z))
+			b.append(Vector3(q.x, q.y, -z))
+		st.set_color(Color(rng.randf(), 0.0, 0.0))
+		_quad(st, f[0], f[1], f[2], f[3], Vector3.BACK)
+		_quad(st, b[0], b[1], b[2], b[3], Vector3.FORWARD)
+		var c := (f[0] + f[1] + f[2] + f[3]) * 0.25
+		for e in 4:
+			var e2 := (e + 1) % 4
+			var out := ((f[e] + f[e2]) * 0.5 - c) * Vector3(1, 1, 0)
+			_quad(st, f[e], b[e], b[e2], f[e2], out.normalized())
+	return st.commit()
+
+
+## A flat-shaded quad, wound so that its front faces along n.
+func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3) -> void:
+	for t in [[a, b, c], [a, c, d]]:
+		if (t[1] - t[0]).cross(t[2] - t[0]).dot(n) > 0.0:
+			t = [t[0], t[2], t[1]] # Godot: front faces wind clockwise
+		for v in t:
+			st.set_normal(n)
+			st.add_vertex(v)
+
+
+## A torch on an iron arm, fixed to the inner face of a pillar (out = into the lobby).
+func _sconce(at: Vector3, out: Vector3, energy: float) -> void:
 	var iron := StandardMaterial3D.new()
 	iron.albedo_color = Color(0.1, 0.09, 0.09)
 	iron.metallic = 0.6
 	iron.roughness = 0.6
-	_mesh(cup, iron, at + Vector3.UP * (height + 0.09))
-	_flame(at + Vector3.UP * (height + 0.16), 0.5)
+	var plate := BoxMesh.new()
+	plate.size = Vector3(0.22, 0.45, 0.04)
+	var pl := _mesh(plate, iron, at - out * 0.2 + Vector3.DOWN * 0.25)
+	pl.look_at_from_position(pl.position, pl.position + out)
+	var arm := BoxMesh.new()
+	arm.size = Vector3(0.05, 0.05, 0.32)
+	var am := _mesh(arm, iron, at - out * 0.07 + Vector3.DOWN * 0.17)
+	am.look_at_from_position(am.position, am.position + out + Vector3.UP * 0.6)
+	var cup := CylinderMesh.new()
+	cup.top_radius = 0.2
+	cup.bottom_radius = 0.1
+	cup.height = 0.18
+	_mesh(cup, iron, at)
+	_flame(at + Vector3.UP * 0.07, 0.5)
 	var light := OmniLight3D.new()
 	light.light_color = FIRE
 	light.light_energy = energy
 	light.set_meta("base", energy)
 	light.omni_range = 9.0
 	light.shadow_enabled = false
-	light.position = at + Vector3.UP * (height + 0.45)
+	light.position = at + Vector3.UP * 0.36 + out * 0.15
 	add_child(light)
 	_torches.append(light)
 
@@ -235,12 +351,12 @@ func _fire_bowl() -> void:
 	plinth.top_radius = 0.55
 	plinth.bottom_radius = 0.75
 	plinth.height = 0.7
-	_mesh(plinth, _stone(Color(0.3, 0.29, 0.31), 0.6), Vector3(0.0, 0.35, 0.0))
+	_mesh(plinth, _rock(0.9, 0.5), Vector3(0.0, 0.35, 0.0))
 	var bowl := CylinderMesh.new()
 	bowl.top_radius = 0.9
 	bowl.bottom_radius = 0.45
 	bowl.height = 0.35
-	_mesh(bowl, _stone(Color(0.24, 0.23, 0.25), 0.6), Vector3(0.0, 0.87, 0.0))
+	_mesh(bowl, _rock(0.7, 0.0), Vector3(0.0, 0.87, 0.0))
 	var body := StaticBody3D.new()
 	add_child(body)
 	var cs := CollisionShape3D.new()
