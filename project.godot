@@ -23,6 +23,7 @@ InputSetup="*res://autoload/input_setup.gd"
 FX="*res://autoload/fx.gd"
 DebugOverlay="*res://autoload/debug_overlay.gd"
 DevTools="*res://autoload/dev_tools.gd"
+Net="*res://autoload/net.gd"
 
 [display]
 

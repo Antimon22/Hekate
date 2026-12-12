@@ -96,7 +96,7 @@ func _process(delta: float) -> void:
 	var v := player.velocity
 	var target_speed := Vector2(v.x, v.z).length()
 	_speed = lerpf(_speed, target_speed, 1.0 - exp(-12.0 * delta))
-	var in_air := 0.0 if player.is_on_floor() else 1.0
+	var in_air := 0.0 if player.grounded() else 1.0
 	_air = move_toward(_air, in_air, delta * (7.0 if in_air > _air else 12.0))
 
 	set("parameters/loco/blend_position", minf(_speed, SPRINT_SPEED))

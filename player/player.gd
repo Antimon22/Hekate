@@ -27,7 +27,7 @@ signal landed(impact_speed: float)
 @export var jump_buffer := 0.15
 @export var max_fall_speed := 40.0
 
-@onready var rig: CameraRig = $CameraRig
+@onready var rig: CameraRig = get_node_or_null("CameraRig") # null on a remote puppet
 @onready var body: Node3D = $Body
 @onready var _shape: CapsuleShape3D = $Collision.shape
 @onready var _stand_height: float = _shape.height
@@ -38,17 +38,93 @@ var _coyote := 0.0
 var _buffer := 0.0
 var _rising_from_jump := false
 
+## Another player's puppet (see Net): no input, no camera; it only follows
+## the state that player's game sends (apply_remote). Set before add_child.
+var is_remote := false
+var _remote_floor := true
+var _net_have := false
+var _net_pos := Vector3.ZERO
+var _net_vel := Vector3.ZERO
+var _net_yaw := 0.0
+var _net_age := 0.0
+var _net_fall := 0.0
+
 
 func _enter_tree() -> void:
-	FX.player = self
+	if not is_remote:
+		FX.player = self
+
+
+func _ready() -> void:
+	if is_remote:
+		set_physics_process(false)
+		physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF # smoothed in _process
+		collision_layer = 0 # nothing here should mistake it for the local player
+	else:
+		set_process(false)
+
+
+## On the ground: a puppet takes it from the network, as it never moves itself.
+func grounded() -> bool:
+	return _remote_floor if is_remote else is_on_floor()
+
+
+## What the other games need besides position and velocity (see Net._state).
+func net_flags() -> int:
+	return (1 if is_crouching else 0) | (2 if is_sprinting else 0) \
+		| (4 if grounded() else 0) | (8 if visible else 0)
+
+
+## Puppet: a new state from its player's game (about 20 a second).
+func apply_remote(pos: Vector3, yaw: float, vel: Vector3, flags: int) -> void:
+	if not _net_have or pos.distance_to(global_position) > 6.0:
+		global_position = pos # first state, or a teleport: no sliding across the map
+		body.rotation.y = yaw
+		_net_have = true
+	var floor_now := flags & 4 != 0
+	if floor_now and not _remote_floor:
+		landed.emit(maxf(_net_fall, 0.0))
+	elif not floor_now and _remote_floor and vel.y > 1.0:
+		jumped.emit()
+	if not floor_now:
+		_net_fall = -vel.y
+	_remote_floor = floor_now
+	is_crouching = flags & 1 != 0
+	is_sprinting = flags & 2 != 0
+	visible = flags & 8 != 0
+	_net_pos = pos
+	_net_vel = vel
+	_net_yaw = yaw
+	_net_age = 0.0
+	velocity = vel
+
+
+## Puppet only: glide toward where its player is now (last state carried
+## forward a little by its velocity), so 20 updates a second look smooth.
+func _process(delta: float) -> void:
+	if not _net_have:
+		return
+	_net_age += delta
+	if _net_age > 1.0:
+		velocity = Vector3.ZERO # nothing heard for a second: stand still
+	var ahead := _net_pos + _net_vel * minf(_net_age, 0.15)
+	var k := 1.0 - exp(-14.0 * delta)
+	global_position = global_position.lerp(ahead, k)
+	body.rotation.y = lerp_angle(body.rotation.y, _net_yaw, k)
+
+
+## Action state for the local player's controls; off while typing in a menu field.
+func _held(action: StringName) -> bool:
+	return not Net.typing and Input.is_action_pressed(action)
 
 
 func _physics_process(delta: float) -> void:
-	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var input := Vector2.ZERO if Net.typing \
+		else Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var wish := Basis(Vector3.UP, rig.yaw) * Vector3(input.x, 0.0, input.y)
 	var on_floor := is_on_floor()
 	_update_crouch(on_floor)
-	is_sprinting = Input.is_action_pressed("sprint") and input.length() > 0.1 and not is_crouching
+	is_sprinting = _held("sprint") and input.length() > 0.1 and not is_crouching
 	var speed := crouch_speed if is_crouching else (sprint_speed if is_sprinting else walk_speed)
 	var target := wish * speed
 
@@ -63,7 +139,7 @@ func _physics_process(delta: float) -> void:
 		_rising_from_jump = false
 	else:
 		_coyote -= delta
-	if Input.is_action_just_pressed("jump"):
+	if not Net.typing and Input.is_action_just_pressed("jump"):
 		_buffer = jump_buffer
 	else:
 		_buffer -= delta
@@ -80,7 +156,7 @@ func _physics_process(delta: float) -> void:
 		_rising_from_jump = true
 		jumped.emit()
 	elif not on_floor:
-		if _rising_from_jump and vy > 0.0 and not Input.is_action_pressed("jump"):
+		if _rising_from_jump and vy > 0.0 and not _held("jump"):
 			vy *= jump_cut # variable jump height
 			_rising_from_jump = false
 		vy -= (rise_gravity if vy > 0.0 else fall_gravity) * delta
@@ -98,7 +174,7 @@ func _physics_process(delta: float) -> void:
 
 ## Hold to crouch; only stand back up if there is room above.
 func _update_crouch(on_floor: bool) -> void:
-	var want := Input.is_action_pressed("crouch") and on_floor
+	var want := _held("crouch") and on_floor
 	if want == is_crouching:
 		return
 	if not want and test_move(global_transform, Vector3.UP * (_stand_height - crouch_height)):
