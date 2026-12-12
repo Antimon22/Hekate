@@ -31,7 +31,7 @@ var status := "Offline"
 ## A text field has keyboard focus: the player ignores its movement keys.
 var typing := false
 var last_address := ""
-## Set by the world while this player flies as a bird (BirdCam): its
+## Set by the world while this player flies as a bird: its
 ## position goes out too, so the others see a flock of crows there.
 var local_bird: Node3D
 
@@ -49,6 +49,7 @@ var _last_state := {} # peer id -> Time.get_ticks_msec()
 var _state_count := {} # peer id -> states received
 var _mismatch := {} # peer id -> true
 var _version_ok := {} # peer id -> true once their fingerprint matched
+var _world_of := {} # peer id -> world index (Worlds.ORDER) they are in
 var _fingerprint := ""
 
 
@@ -157,7 +158,7 @@ func leave() -> void:
 	for id in _puppets.keys():
 		_drop_puppet(id)
 		peer_left.emit(id)
-	for d in [_names, _last_state, _state_count, _mismatch, _version_ok]:
+	for d in [_names, _last_state, _state_count, _mismatch, _version_ok, _world_of]:
 		d.clear()
 	_set_status("Offline")
 
@@ -171,7 +172,7 @@ func _physics_process(delta: float) -> void:
 	_send_t = 0.0
 	var p := FX.player as Player
 	if is_instance_valid(p) and not p.is_remote:
-		_state.rpc(p.global_position, p.body.rotation.y, p.velocity, p.net_flags())
+		_state.rpc(Worlds.index_of(Worlds.current_id()), p.global_position, p.body.rotation.y, p.velocity, p.net_flags())
 	if is_instance_valid(local_bird):
 		_bird_state.rpc(local_bird.global_position, local_bird.get("velocity"))
 
@@ -202,14 +203,14 @@ func send_event(event: String, args: Array = []) -> void:
 func _event(event: String, args: Array) -> void:
 	print("[net] event %s from %d" % [event, multiplayer.get_remote_sender_id()])
 	var scene := get_tree().current_scene
-	if scene and scene.has_method("net_event"):
+	if scene and scene.has_method("net_event") and same_world(multiplayer.get_remote_sender_id()):
 		scene.net_event(event, multiplayer.get_remote_sender_id(), args)
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func _bird_state(pos: Vector3, vel: Vector3) -> void:
 	var scene := get_tree().current_scene
-	if scene and scene.has_method("net_bird"):
+	if scene and scene.has_method("net_bird") and same_world(multiplayer.get_remote_sender_id()):
 		scene.net_bird(multiplayer.get_remote_sender_id(), pos, vel)
 
 
@@ -222,10 +223,14 @@ func _wind(state: Array) -> void:
 ## One player's state; sent unreliably, so a lost packet is simply replaced
 ## by the next one. Clients' calls reach the other clients through the host.
 @rpc("any_peer", "call_remote", "unreliable_ordered")
-func _state(pos: Vector3, yaw: float, vel: Vector3, flags: int) -> void:
+func _state(world: int, pos: Vector3, yaw: float, vel: Vector3, flags: int) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	_last_state[sender] = Time.get_ticks_msec()
 	_state_count[sender] = int(_state_count.get(sender, 0)) + 1
+	_world_of[sender] = world
+	if not same_world(sender):
+		_drop_puppet(sender) # in another world: not here
+		return
 	var fresh := not is_instance_valid(_puppets.get(multiplayer.get_remote_sender_id()))
 	var pup := _puppet(multiplayer.get_remote_sender_id())
 	if pup:
@@ -320,7 +325,9 @@ func peer_report() -> String:
 		else:
 			var age := (Time.get_ticks_msec() - int(_last_state[id])) / 1000.0
 			var pup := get_puppet(id)
-			if age > 2.0:
+			if not same_world(id):
+				line += "in %s" % world_title_of(id)
+			elif age > 2.0:
 				line += "no position for %.0f s" % age
 			elif pup == null:
 				line += "positions arrive, but no character made"
@@ -344,6 +351,7 @@ func _on_peer_disconnected(id: int) -> void:
 	_state_count.erase(id)
 	_mismatch.erase(id)
 	_version_ok.erase(id)
+	_world_of.erase(id)
 	peer_left.emit(id)
 	_update_status()
 
@@ -418,7 +426,7 @@ func name_of(id: int) -> String:
 func _process(_delta: float) -> void:
 	var me := FX.player as Node3D
 	var cam := get_viewport().get_camera_3d()
-	var from := cam.global_position if cam else (me.global_position if is_instance_valid(me) else Vector3.ZERO)
+	var from := cam.global_position if cam and cam.is_inside_tree() else (me.global_position if is_instance_valid(me) and me.is_inside_tree() else Vector3.ZERO)
 	for id in _puppets:
 		var pup: Player = _puppets[id]
 		if not is_instance_valid(pup):
@@ -458,10 +466,11 @@ func _run_test(seconds: float) -> void:
 					Vector2(pup.velocity.x, pup.velocity.z).length(), flags_text(pup.net_flags())]
 		var scene := get_tree().current_scene
 		line += " | wind %.3f" % FX.wind_strength
-		var rbs: Dictionary = scene.get("_remote_birds") if scene else {}
+		var rb_any: Variant = scene.get("_remote_birds") if scene else null # Shadow only
+		var rbs: Dictionary = rb_any if rb_any is Dictionary else {}
 		for id in rbs:
 			var rb: Dictionary = rbs[id]
-			var flying: int = rb.crows.filter(func(c: Crow) -> bool: return is_instance_valid(c)).size()
+			var flying: int = rb.crows.filter(func(c: Variant) -> bool: return is_instance_valid(c)).size()
 			line += " | bird of %d at %s, %d crows" % [id, (rb.proxy as Node3D).global_position.snapped(Vector3.ONE * 0.1), flying]
 		print(line)
 		# --netevents: this game fires each co-op event once, a second apart.
@@ -486,3 +495,14 @@ func _run_test(seconds: float) -> void:
 			Input.action_release("jump")
 	leave()
 	get_tree().quit()
+
+
+## Is that player in the same world as this game? (Unknown yet: assume so.)
+func same_world(id: int) -> bool:
+	return int(_world_of.get(id, Worlds.index_of(Worlds.current_id()))) == Worlds.index_of(Worlds.current_id())
+
+
+## Name of the world another player is in.
+func world_title_of(id: int) -> String:
+	var i := int(_world_of.get(id, -1))
+	return Worlds.title_of(Worlds.ORDER[i]) if i >= 0 and i < Worlds.ORDER.size() else "?"

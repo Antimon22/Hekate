@@ -1,0 +1,21 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://worlds/lobby/lobby.gd" id="1_lobby"]
+[ext_resource type="Environment" path="res://worlds/lobby/lobby_env.tres" id="2_env"]
+[ext_resource type="PackedScene" path="res://player/player.tscn" id="3_player"]
+
+[node name="Lobby" type="Node3D"]
+script = ExtResource("1_lobby")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = ExtResource("2_env")
+
+[node name="MoonLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(-1, 0, 0, 0, 0.927184, 0.374607, 0, 0.374607, -0.927184, 0, 0, 0)
+light_color = Color(0.62, 0.72, 1, 1)
+light_energy = 0.9
+light_angular_distance = 0.6
+shadow_enabled = true
+directional_shadow_max_distance = 60.0
+
+[node name="Player" parent="." instance=ExtResource("3_player")]

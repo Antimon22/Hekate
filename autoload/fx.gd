@@ -102,11 +102,11 @@ func _process(delta: float) -> void:
 	if cam:
 		_gp("fx_camera_pos", cam.global_position)
 
-	if is_instance_valid(player):
+	if is_instance_valid(player) and player.is_inside_tree():
 		_gp("fx_player_pos", player.get_global_transform_interpolated().origin)
 		_gp("fx_player_vel", player.velocity)
 
-	if is_instance_valid(moon_light):
+	if is_instance_valid(moon_light) and moon_light.is_inside_tree():
 		# +Z of the light's basis points back toward the light source (the moon).
 		_gp("fx_moon_dir", moon_light.global_basis.z.normalized())
 		_gp("fx_moon_color", moon_light.light_color * moon_light.light_energy)
@@ -129,7 +129,7 @@ func set_wind_state(s: Array) -> void:
 
 ## Direction from the world toward the moon.
 func moon_dir() -> Vector3:
-	if is_instance_valid(moon_light):
+	if is_instance_valid(moon_light) and moon_light.is_inside_tree():
 		return moon_light.global_basis.z.normalized()
 	return Vector3(0, 0.4, 1).normalized()
 

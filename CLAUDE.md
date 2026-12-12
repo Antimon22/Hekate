@@ -1,0 +1,88 @@
+# Hekate — rules for working on this project
+
+Hekate is a Godot 4.7 game (repo: github.com/Antimon22/Hekate, folder still named
+Shadowfeel) made by two brothers: many separate **worlds** you travel between
+through **doors**. It is experimental: each world shows off something different.
+Play together over the network (Net autoload, N key).
+
+## The most important rule: every world is self-contained
+
+Each world lives in **its own folder** `worlds/<id>/` and works on its own.
+Several people (and several Claude sessions) build different worlds at the
+same time, so a world must never break or depend on another one.
+
+- **Everything only one world uses goes in its folder**: scene, scripts,
+  shaders, materials, environment, models, textures, sounds, test tools.
+  Example: `worlds/shadow/` holds Shadow's terrain, grass, crows, beetles,
+  meteor, audio (`worlds/shadow/audio/`), beetle model
+  (`worlds/shadow/art/beetle/`) and its test runner (`shadow_tests.gd`).
+- **A world never loads files from another world's folder.** No
+  `preload("res://worlds/shadow/...")` from `worlds/lobby/`, and the other way
+  round. If two worlds need the same thing, *move* it to a shared folder
+  (below) or give each world its own copy (as the lobby has its own
+  `lobby_env.tres`).
+- **Worlds only know each other by id** (`"lobby"`, `"shadow"`), through the
+  `Worlds` autoload: `Worlds.travel("shadow")`, a door's `target = "shadow"`.
+- **No world code in shared code.** Autoloads and `player/` must not reference a
+  world's classes or nodes (e.g. no `Terrain`, `CrowFlock` in an autoload).
+  Shared code talks to the current world through optional methods that the
+  world may implement, always checked with `has_method`:
+  `net_event(event, sender, args)`, `net_bird(id, pos, vel)`, `make_room(pos)`.
+- **Test tools belong to their world**: a world adds its own test node in
+  `_ready` (see `worlds/shadow/shadow.gd` → `shadow_tests.gd`). Start a world
+  directly with `-- --world=<id>`.
+- A world may break, be half finished or be deleted without touching the
+  others. Deleting `worlds/<id>/` plus its line in `autoload/worlds.gd` must
+  leave a working game.
+
+## Folder layout
+
+| Folder | What | Who may use it |
+|---|---|---|
+| `worlds/<id>/` | one world: `<id>.tscn` (root scene), `<id>.gd`, and all its own files | only that world |
+| `worlds/lobby/` | the start: stone island with the doors to all worlds | — |
+| `worlds/shadow/` | moonlit meadow: grass, wind, crows, beetles, meteor, fireflies, lake | — |
+| `shared/` | building blocks for any world: `shared/portal/` (the door, `Portal`), `shared/sky/` (night sky shader) | all worlds |
+| `player/` | the player (camera, animation, profiles' models, hands) | all worlds |
+| `art/` | assets several worlds use: characters, animations, crow, hands, orc | all worlds |
+| `shaders/include/` | shader helpers (`fx_common`, noise, night sky) | all worlds |
+| `autoload/` | global services: `FX` (effect bus), `Net` (co-op), `Worlds` (worlds + travel), `Profiles`, `InputSetup`, `DebugOverlay`, `NetMenu` | all worlds |
+| `tools/` | generators (Blender scripts, audio synth) | — |
+
+## Adding a new world
+
+1. Make `worlds/<id>/` with `<id>.tscn` whose root script is `<id>.gd`.
+   The scene contains a `WorldEnvironment`, lights, and a `Player` instance
+   (`res://player/player.tscn`). Build the rest in the folder.
+2. Register it in `autoload/worlds.gd`: add to `WORLDS` (title + scene path)
+   and **append** the id to `ORDER` (its index goes over the network; never
+   reorder or remove entries in the middle).
+3. Put a door to it in the lobby (`DOORS` in `worlds/lobby/lobby.gd`), and a
+   door back in the new world: `Portal.new()` with `target = "lobby"`.
+4. Place the player in `_ready`: `Worlds.arrived_from()` tells which world you
+   came from, to put the player in front of that door, facing away from it.
+   Set `FX.moon_light` if the world has a moon (the sky shader reads it).
+5. Optional co-op hooks: `make_room(pos)`, `net_event(...)`, `net_bird(...)`.
+   Players only see each other in the same world (Net sends the world id).
+
+## Doors (`shared/portal/portal.gd`, class `Portal`)
+
+A free-standing stone door. Its front faces +Z; you walk through toward -Z.
+It opens when a player is near and the doorway glows in the target's colour.
+Walking through it calls `Worlds.travel(target)` (fade, load, fade in).
+Exports: `target`, `glow`, `sealed` (shut, for worlds still to come), `title`.
+
+## Working conventions
+
+- Talk to the user in German.
+- Godot exe: `D:\Projects\Godot\Godot_v4.7.2-stable_win64.exe`. After adding a
+  script with a new `class_name` run `--headless --path . --import` once.
+- Test runs must not disturb the user: `--headless` where possible, otherwise
+  `--windowed --position 30000,30000 --resolution 1280x720` (off-screen). Never
+  two GPU windows at once (one freezes); for co-op tests use one GPU host plus
+  one headless client.
+- Headless runs always print harmless beetle/firefly errors (multimesh on
+  Nil, get_surface_count, index '7'); ignore them.
+- Commit messages end with the co-author line the session instructions give;
+  push to `origin main`.
+- Huge sources (`art/crow/source/`, `.blend` files) are git-ignored; don't add them.

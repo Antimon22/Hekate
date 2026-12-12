@@ -14,7 +14,7 @@ config_version=5
 
 config/name="Shadowfeel"
 config/description="Moonlit field of tall grass. Effect-driven prototype."
-run/main_scene="res://world/world.tscn"
+run/main_scene="res://worlds/lobby/lobby.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
 
 [autoload]
@@ -22,8 +22,8 @@ config/features=PackedStringArray("4.7", "Forward Plus")
 InputSetup="*res://autoload/input_setup.gd"
 FX="*res://autoload/fx.gd"
 DebugOverlay="*res://autoload/debug_overlay.gd"
-DevTools="*res://autoload/dev_tools.gd"
 Profiles="*res://autoload/profiles.gd"
+Worlds="*res://autoload/worlds.gd"
 Net="*res://autoload/net.gd"
 
 [display]

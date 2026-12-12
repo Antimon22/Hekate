@@ -1,0 +1,1107 @@
+extends Node
+## Shadow's test automation (added by shadow.gd), driven by command-line user
+## args (after `--`); start straight in Shadow with --world=shadow:
+##   --shots=<dir>   render fixed camera views to PNGs, then quit
+##   --selftest      simulate movement + jump and print measurements, then quit
+##   --meteor=<dir>  launch the F1 meteor and screenshot its fall and impact
+##   --beetles=<dir> pour the F2 beetle swarm and screenshot the drop, scatter and fly-off
+##   --hands=<dir>   press F3 (look at hands) and screenshot the lift and the turn
+##   --lake=<dir>    stand on the lake shore and screenshot the mirrored moon and stars
+##   --crows=<dir>   screenshot the crows on their rock, scare them and follow one to its new perch
+##   --crowspawn=<dir> press F4 and screenshot the new crow taking off from in front of the player
+##   --bird=<dir>    press 1 (fly as a bird), fly with the circling crows, screenshot, land again
+##   --birdland=<dir> as a bird, sink onto the first outcrop, look at the crows landing, take off again
+##   --transform=<dir> press 1 and film the player bursting into crows from a camera beside them
+##   --mountains=<dir> screenshot the first view and the mountain range behind-left of it
+##   --fireflies=<dir> spawn firefly groups in front of the player and screenshot their blinking
+## Without these args this node does nothing.
+
+var _args := {}
+static var _ran := false # tests run on the first visit only
+
+
+func _ready() -> void:
+	if _ran:
+		return
+	_ran = true
+	for a in OS.get_cmdline_user_args():
+		var kv := a.trim_prefix("--").split("=", true, 1)
+		_args[kv[0]] = kv[1] if kv.size() > 1 else ""
+	if _args.has("shots") or _args.has("listen") or _args.has("meteor") or _args.has("stars") or _args.has("beetles") or _args.has("hands") or _args.has("lake") or _args.has("crows") or _args.has("mountains") or _args.has("fireflies"):
+		# Automated runs must not disturb whoever is at the desk: no focus
+		# stealing, window parked off-screen (start with --position too, so
+		# it never flashes up), and screenshots stay silent.
+		var w := get_window()
+		w.mode = Window.MODE_WINDOWED # the game starts maximized; tests stay 1920x1080
+		w.size = Vector2i(1920, 1080)
+		w.unfocusable = true
+		w.position = Vector2i(30000, 30000)
+		if _args.has("shots") or _args.has("lake") or _args.has("mountains"):
+			AudioServer.set_bus_mute(0, true)
+	if _args.has("shots"):
+		_run_shots.call_deferred(_args["shots"])
+	elif _args.has("selftest"):
+		_run_selftest.call_deferred()
+	elif _args.has("meteor"):
+		_run_meteor.call_deferred(_args["meteor"])
+	elif _args.has("beetles"):
+		_run_beetles.call_deferred(_args["beetles"])
+	elif _args.has("lake"):
+		_run_lake.call_deferred(_args["lake"])
+	elif _args.has("hands"):
+		_run_hands.call_deferred(_args["hands"])
+	elif _args.has("stars"):
+		_run_stars.call_deferred(_args["stars"])
+	elif _args.has("rocks"):
+		_run_rocks.call_deferred(_args["rocks"])
+	elif _args.has("listen"):
+		_run_listen.call_deferred(_args["listen"])
+	elif _args.has("fireflies"):
+		_run_fireflies.call_deferred(_args["fireflies"])
+	elif _args.has("mountains"):
+		_run_mountains.call_deferred(_args["mountains"])
+	elif _args.has("transform"):
+		_run_transform.call_deferred(_args["transform"])
+	elif _args.has("birdland"):
+		_run_birdland.call_deferred(_args["birdland"])
+	elif _args.has("bird"):
+		_run_bird.call_deferred(_args["bird"])
+	elif _args.has("crowspawn"):
+		_run_crowspawn.call_deferred(_args["crowspawn"])
+	elif _args.has("crows"):
+		_run_crows.call_deferred(_args["crows"])
+
+
+func _frames(n: int) -> void:
+	for i in n:
+		await get_tree().process_frame
+
+
+func _physics_frames(n: int) -> void:
+	for i in n:
+		await get_tree().physics_frame
+
+
+# CPU copies of noise.gdshaderinc (fx_hash12 / fx_vnoise2 / fx_fbm2, 3 octaves).
+func _hash12(p: Vector2) -> float:
+	var p3 := Vector3(p.x, p.y, p.x) * 0.1031
+	p3 = Vector3(fposmod(p3.x, 1.0), fposmod(p3.y, 1.0), fposmod(p3.z, 1.0))
+	var d := p3.dot(Vector3(p3.y, p3.z, p3.x) + Vector3.ONE * 33.33)
+	p3 += Vector3.ONE * d
+	return fposmod((p3.x + p3.y) * p3.z, 1.0)
+
+
+func _vnoise2(p: Vector2) -> float:
+	var i := p.floor()
+	var f := p - i
+	var u := f * f * (Vector2.ONE * 3.0 - 2.0 * f)
+	return lerpf(lerpf(_hash12(i), _hash12(i + Vector2(1, 0)), u.x),
+		lerpf(_hash12(i + Vector2(0, 1)), _hash12(i + Vector2(1, 1)), u.x), u.y)
+
+
+func _fbm2(p: Vector2) -> float:
+	var s := 0.0
+	var a := 0.5
+	for i in 3:
+		s += a * _vnoise2(p)
+		p = p * 2.03 + Vector2(17.1, 9.7)
+		a *= 0.5
+	return s
+
+
+## Close-up of one plant of each flower species, side by side, with its own camera.
+func _macro(dir: String, spot: Vector2, terrain: Terrain) -> void:
+	var scene := get_tree().current_scene
+	var cam := Camera3D.new()
+	cam.fov = 50.0
+	scene.add_child(cam)
+	var nodes := []
+	var names := ["Daisies", "Yarrow", "Harebells", "Buttercups"]
+	for k in names.size():
+		var layer := scene.get_node(names[k]) as PlantField
+		var mat := ((layer.get_child(0) as GeometryInstance3D).material_override as ShaderMaterial).duplicate() as ShaderMaterial
+		mat.set_shader_parameter("force_show", true)
+		var mi := MeshInstance3D.new()
+		mi.mesh = layer._build_mesh({"detail": 1})
+		mi.material_override = mat
+		mi.extra_cull_margin = 200.0 # the shader moves it onto the terrain
+		var sp: float = mat.get_shader_parameter("spacing")
+		# Put the grid slot so the jittered plant lands roughly on a row in front of the camera.
+		var p := spot + Vector2(-0.9 + k * 0.6, 0.0)
+		mi.position = Vector3((floor(p.x / sp) + 0.5) * sp, 0.0, (floor(p.y / sp) + 0.5) * sp)
+		scene.add_child(mi)
+		nodes.append(mi)
+	var gy := terrain.get_height(spot.x, spot.y)
+	for view in [["17_macro", Vector3(0.0, 1.05, 1.5), Vector3(0.0, 0.75, 0.0)],
+			["17_macro_top", Vector3(0.3, 1.5, 0.9), Vector3(0.0, 0.8, 0.0)]]:
+		var eye: Vector3 = view[1]
+		var at: Vector3 = view[2]
+		cam.global_position = Vector3(spot.x + eye.x, gy + eye.y, spot.y + eye.z)
+		cam.look_at(Vector3(spot.x + at.x, gy + at.y, spot.y + at.z))
+		cam.make_current()
+		await _frames(30)
+		_shot(dir, view[0])
+	# Harebell close-ups (force_show puts the plant exactly on its slot, at full height).
+	var hb := (nodes[2] as Node3D).position
+	var hgy := terrain.get_height(hb.x, hb.z)
+	for view in [["18_harebell", Vector3(0.42, 0.8, 0.3), Vector3(0.03, 0.74, 0.0)],
+			["18_harebell_low", Vector3(0.36, 0.58, -0.26), Vector3(0.03, 0.76, 0.0)]]:
+		var eye: Vector3 = view[1]
+		var at: Vector3 = view[2]
+		cam.global_position = Vector3(hb.x + eye.x, hgy + eye.y, hb.z + eye.z)
+		cam.look_at(Vector3(hb.x + at.x, hgy + at.y, hb.z + at.z))
+		await _frames(20)
+		_shot(dir, view[0])
+	# Ground layer: low, looking down into the grass base (real field, not forced).
+	for n in nodes:
+		n.visible = false
+	var gp := Vector3(spot.x + 6.0, 0.0, spot.y + 4.0)
+	var g_h := terrain.get_height(gp.x, gp.z)
+	cam.global_position = Vector3(gp.x, g_h + 0.55, gp.z)
+	cam.look_at(Vector3(gp.x + 0.9, g_h, gp.z + 0.3))
+	await _frames(20)
+	_shot(dir, "19_ground")
+	for n in nodes:
+		n.queue_free()
+	cam.queue_free()
+	_rig().get_node("Pitch/SpringArm/Camera").make_current()
+
+
+func _rig() -> Node:
+	return FX.player.get_node("CameraRig") if is_instance_valid(FX.player) else null
+
+
+func _run_shots(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	var vp_rid := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(vp_rid, true)
+	await _frames(120) # let shaders compile, noise textures generate, fog settle
+	var rig := _rig()
+	# GPU cost while looking across the field toward the moon.
+	var gpu_ms := 0.0
+	var cpu_ms := 0.0
+	for i in 60:
+		await get_tree().process_frame
+		gpu_ms += RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
+		cpu_ms += RenderingServer.viewport_get_measured_render_time_cpu(vp_rid)
+	print("PERF gpu=%.2f ms  render_cpu=%.2f ms  draw_calls=%d  primitives=%d" % [gpu_ms / 60.0, cpu_ms / 60.0,
+		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+		Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
+	var md := FX.moon_dir()
+	var moon_yaw := atan2(-md.x, -md.z) # (the first view may look off to one side of it)
+	var views := [
+		["01_third_moon", 0, moon_yaw, -0.12],
+		["02_third_moon_up", 0, moon_yaw, 0.30],
+		["03_first_moon", 1, moon_yaw, 0.05],
+		["04_third_away", 0, moon_yaw + PI, -0.2],
+		["05_third_side", 0, moon_yaw + PI * 0.5, -0.1],
+		["05b_first_lake", 1, moon_yaw - PI * 0.42, -0.04],
+		["05c_third_lake", 0, moon_yaw - PI * 0.42, -0.12],
+	]
+	for v in views:
+		rig.set_view(v[1], v[2], v[3])
+		await _frames(30)
+		_shot(dir, v[0])
+	await _path_shots(dir, rig)
+
+	# Action shots: run sideways across the camera, sprint, jump.
+	rig.set_view(0, moon_yaw + PI * 0.5, -0.15)
+	Input.action_press("move_right")
+	await _frames(50)
+	_shot(dir, "06_run")
+	Input.action_press("sprint")
+	await _frames(50)
+	_shot(dir, "07_sprint")
+	Input.action_press("jump")
+	await _frames(14)
+	_shot(dir, "08_jump")
+	Input.action_release("jump")
+	await _frames(22)
+	_shot(dir, "09_fall")
+	for a in ["move_right", "sprint"]:
+		Input.action_release(a)
+	await _frames(70)
+	_shot(dir, "10_idle_after")
+	# Trail left by the run: look back along it from above (one of these faces it).
+	for t in [["21_trail_a", moon_yaw], ["21_trail_b", moon_yaw + PI]]:
+		rig.set_view(0, t[1], -0.75)
+		await _frames(20)
+		_shot(dir, t[0])
+	FX.trail.debug_save(dir.path_join("21_trail_map.png"))
+	Input.action_press("crouch")
+	await _frames(40)
+	_shot(dir, "11_crouch_idle")
+	Input.action_press("move_right")
+	await _frames(60)
+	_shot(dir, "12_crouch_sneak")
+	Input.action_release("move_right")
+	Input.action_release("crouch")
+	# Wind: same view, calm vs strong (dynamic drift paused for the comparison).
+	await _frames(30)
+	rig.set_view(rig.Mode.THIRD, rig.yaw + PI * 0.5, deg_to_rad(-8.0))
+	FX.wind_dynamic = false
+	for w in [["13_wind_calm", FX.wind_calm], ["14_wind_strong", FX.wind_storm]]:
+		FX.wind_strength = w[1]
+		await _frames(45)
+		_shot(dir, w[0])
+	# Wind waves in motion: same strong-wind view, ~0.4 s apart.
+	for k in 3:
+		await _frames(24)
+		_shot(dir, "20_wave_" + "abc"[k])
+	FX.wind_dynamic = true
+	# Plants: stand in the strongest flower drift and rush drift near spawn.
+	var p: Player = FX.player
+	var terrain: Terrain = get_tree().current_scene.get_node("Terrain")
+	for spec in [["15_flowers", 17.31], ["16_rushes", 0.0]]:
+		var best := Vector2.ZERO
+		var best_v := -1.0
+		for i in 400:
+			var c := Vector2(randf_range(-90, 90), randf_range(-90, 90))
+			var v := _fbm2(c * 0.03 + Vector2.ONE * spec[1])
+			if v > best_v and terrain.get_normal(c.x, c.y).y > 0.9:
+				best_v = v
+				best = c
+		p.global_position = Vector3(best.x, terrain.get_height(best.x, best.y) + 0.1, best.y)
+		p.velocity = Vector3.ZERO
+		rig.set_view(rig.Mode.THIRD, rig.yaw, deg_to_rad(-6.0))
+		await _frames(40)
+		_shot(dir, spec[0])
+		rig.set_view(rig.Mode.FIRST, rig.yaw + PI, deg_to_rad(-12.0))
+		await _frames(20)
+		_shot(dir, spec[0] + "_fp")
+		if spec[0] == "15_flowers":
+			await _macro(dir, best, terrain)
+	# Sample the strength curve over 10 simulated minutes.
+	var samples := PackedStringArray()
+	var saved_time: float = FX._time
+	for i in 40:
+		FX._time = i * 15.0
+		FX._update_wind(0.0)
+		samples.append("%.2f" % FX.wind_strength)
+	FX._time = saved_time
+	print("WIND every 15s: ", " ".join(samples))
+	get_tree().quit()
+
+
+## The footpath: stand on it some way ahead of the start and look along it
+## (north, back south, first person, and from above), then return.
+func _path_shots(dir: String, rig) -> void:
+	var scene := get_tree().current_scene
+	var fp := scene.get_node_or_null("FootPath") as FootPath
+	var tr := scene.get_node_or_null("Terrain") as Terrain
+	if fp == null or tr == null or fp.points.size() < 200:
+		return
+	var p := FX.player
+	var home: Vector3 = p.global_position
+	var pts := fp.points
+	var i0 := 0
+	for i in pts.size():
+		if pts[i].distance_to(Vector2(home.x, home.z)) < pts[i0].distance_to(Vector2(home.x, home.z)):
+			i0 = i
+	var k := clampi(i0 + 60, 10, pts.size() - 11)
+	var along := (pts[k + 10] - pts[k - 10]).normalized()
+	var yaw := atan2(-along.x, -along.y)
+	p.global_position = Vector3(pts[k].x, tr.get_height(pts[k].x, pts[k].y) + 0.1, pts[k].y)
+	p.velocity = Vector3.ZERO
+	p.reset_physics_interpolation()
+	for v in [["22_path_north", 0, yaw, -0.2], ["22_path_south", 0, yaw + PI, -0.2],
+			["22_path_first", 1, yaw, -0.05], ["22_path_above", 0, yaw, -0.9]]:
+		rig.set_view(v[1], v[2], v[3])
+		await _frames(30)
+		_shot(dir, v[0])
+	p.global_position = home
+	p.velocity = Vector3.ZERO
+	p.reset_physics_interpolation()
+	await _frames(20)
+
+
+func _shot(dir: String, label: String) -> void:
+	var img := get_viewport().get_texture().get_image()
+	var path := dir.path_join(label + ".png")
+	img.save_png(path)
+	print("shot: ", path, "  (frame ", Engine.get_frames_drawn(), ")")
+
+
+func _run_selftest() -> void:
+	var p := FX.player
+	await _physics_frames(90) # settle on ground
+	var report := {}
+	report["on_floor_after_spawn"] = p.is_on_floor()
+	var y0: float = p.global_position.y
+
+	# Full jump (hold button).
+	Input.action_press("jump")
+	var max_y := y0
+	for i in 90:
+		await get_tree().physics_frame
+		max_y = maxf(max_y, p.global_position.y)
+	Input.action_release("jump")
+	report["jump_height_held"] = snappedf(max_y - y0, 0.01)
+	await _physics_frames(30)
+
+	# Short hop (tap button).
+	y0 = p.global_position.y
+	max_y = y0
+	Input.action_press("jump")
+	await _physics_frames(3)
+	Input.action_release("jump")
+	for i in 60:
+		await get_tree().physics_frame
+		max_y = maxf(max_y, p.global_position.y)
+	report["jump_height_tap"] = snappedf(max_y - y0, 0.01)
+	await _physics_frames(30)
+
+	# Walk and sprint.
+	Input.action_press("move_forward")
+	await _physics_frames(60)
+	report["walk_speed"] = snappedf(Vector2(p.velocity.x, p.velocity.z).length(), 0.01)
+	Input.action_press("sprint")
+	await _physics_frames(60)
+	report["sprint_speed"] = snappedf(Vector2(p.velocity.x, p.velocity.z).length(), 0.01)
+	Input.action_release("sprint")
+	Input.action_press("crouch")
+	await _physics_frames(60)
+	report["crouch_speed"] = snappedf(Vector2(p.velocity.x, p.velocity.z).length(), 0.01)
+	report["crouch_capsule"] = snappedf((p.get_node("Collision").shape as CapsuleShape3D).height, 0.01)
+	Input.action_press("sprint")
+	await _physics_frames(20)
+	report["crouch_sprint_blocked"] = Vector2(p.velocity.x, p.velocity.z).length() < 2.0
+	Input.action_release("sprint")
+	Input.action_release("crouch")
+	await _physics_frames(10)
+	report["stand_capsule"] = snappedf((p.get_node("Collision").shape as CapsuleShape3D).height, 0.01)
+	Input.action_release("move_forward")
+	await _physics_frames(30)
+	report["stopped_speed"] = snappedf(Vector2(p.velocity.x, p.velocity.z).length(), 0.01)
+	report["on_floor_end"] = p.is_on_floor()
+	report["position_end"] = p.global_position.snappedf(0.01)
+
+	print("SELFTEST ", JSON.stringify(report))
+	get_tree().quit()
+
+
+## Audio check: records the game's own output through a scripted 32 s scene
+## (calm, walking, strong wind, sprinting) and prints loudness per second in
+## a low band (wind body) and a high band (grass, insects, steps).
+## Usage: godot --path . -- --listen=<file.wav>
+func _run_listen(path: String) -> void:
+	await _frames(90)
+	var rec := AudioEffectRecord.new()
+	AudioServer.add_bus_effect(0, rec)
+	FX.wind_dynamic = false
+	FX.wind_strength = FX.wind_calm
+	rec.set_recording_active(true)
+	var plan := [
+		[0.0, "calm, standing"], [6.0, "calm, walking"], [12.0, "wind rising"],
+		[18.0, "strong wind, standing"], [24.0, "strong wind, sprinting"], [30.0, "end"]]
+	var t := 0.0
+	var step := 0
+	while t < 32.0:
+		if step < plan.size() and t >= plan[step][0]:
+			print("LISTEN %4.1fs  %s" % [t, plan[step][1]])
+			step += 1
+		Input.action_release("move_forward"); Input.action_release("sprint")
+		if t >= 6.0 and t < 12.0:
+			Input.action_press("move_forward")
+		if t >= 24.0 and t < 30.0:
+			Input.action_press("move_forward"); Input.action_press("sprint")
+		if t >= 12.0 and t < 18.0:
+			FX.wind_strength = lerpf(FX.wind_calm, FX.wind_storm, (t - 12.0) / 6.0)
+		await get_tree().process_frame
+		t += get_process_delta_time()
+	Input.action_release("move_forward"); Input.action_release("sprint")
+	rec.set_recording_active(false)
+	var wav := rec.get_recording()
+	wav.save_to_wav(path)
+	# Loudness per second: low band (< ~300 Hz) and high band (> ~2 kHz).
+	var data := wav.data
+	var sr := wav.mix_rate
+	var frames := data.size() / 4 if wav.stereo else data.size() / 2
+	var ch := 2 if wav.stereo else 1
+	var lp := 0.0; var hp_lp := 0.0; var vh_lp := 0.0; var acc_vh := 0.0
+	var k_vh := 1.0 - exp(-TAU * 4000.0 / sr)
+	var k_lo := 1.0 - exp(-TAU * 300.0 / sr)
+	var k_hi := 1.0 - exp(-TAU * 2000.0 / sr)
+	var acc_lo := 0.0; var acc_hi := 0.0; var acc := 0.0; var n := 0; var sec := 0
+	for i in frames:
+		var v := data.decode_s16(i * 2 * ch) / 32768.0
+		lp += (v - lp) * k_lo
+		hp_lp += (v - hp_lp) * k_hi
+		var hi := v - hp_lp
+		vh_lp += (v - vh_lp) * k_vh
+		var vh := v - vh_lp
+		acc += v * v; acc_lo += lp * lp; acc_hi += hi * hi; acc_vh += vh * vh
+		n += 1
+		if n >= sr:
+			print("AUDIO %2ds  total %6.1f  <300Hz %6.1f  >2k %6.1f  >4k %6.1f dB" % [sec,
+				linear_to_db(sqrt(acc / n)), linear_to_db(sqrt(acc_lo / n)), linear_to_db(sqrt(acc_hi / n)), linear_to_db(sqrt(acc_vh / n))])
+			acc = 0.0; acc_lo = 0.0; acc_hi = 0.0; acc_vh = 0.0; n = 0; sec += 1
+	get_tree().quit()
+
+## Usage: godot --path . --windowed --position 30000,30000 -- --meteor=<dir>
+func _run_meteor(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	AudioServer.set_bus_mute(0, true)
+	var vp_rid := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(vp_rid, true)
+	await _frames(120)
+	var rig := _rig()
+	# Face the lake (the meteor comes in over it and lands beyond it).
+	var t_ := get_tree().current_scene.get_node("Terrain") as Terrain
+	var pp: Vector3 = FX.player.global_position
+	var to_l := t_.lake_center - Vector2(pp.x, pp.z)
+	var yaw: float = atan2(-to_l.x, -to_l.y) if t_.lake_enabled else rig.yaw + 0.8
+	rig.set_view(1, yaw, 0.02 if t_.lake_enabled else 0.12)
+	await _frames(20)
+	var m: Meteor = get_tree().current_scene.launch_meteor()
+	# Times on the meteor's own clock: fractions of its flight, then seconds after impact.
+	var ft: float = m.flight_time
+	var marks := [[ft * 0.12, "22_meteor_a_rise"], [ft * 0.4, "22_meteor_b_arc"], [ft * 0.7, "22_meteor_c_down"],
+		[ft * 0.82, "22_meteor_c2_shower"], [ft * 0.95, "22_meteor_d_near"], [ft + 0.05, "22_meteor_e_flash"], [ft + 0.7, "22_meteor_f_burst"], [ft + 2.0, "22_meteor_f2_gust"], [ft + 4.0, "22_meteor_f3_gust"], [ft + 5.0, "22_meteor_f4_gust"],
+		[ft + 3.0, "22_meteor_g_fire", 1.2], [ft + 9.0, "22_meteor_h_smoke", 0.0],
+		[ft + 12.0, "22_meteor_s1_slosh"], [ft + 15.0, "22_meteor_s2_slosh"], [ft + 18.0, "22_meteor_s3_slosh"],
+		[ft + 22.0, "22_meteor_s4_slosh"], [ft + 40.0, "22_meteor_k_train"]]
+	var gpu_peak := 0.0
+	for mk in marks:
+		var seg_peak := 0.0
+		if mk.size() > 2: # turn to look (radians to the left of the lake)
+			rig.set_view(1, yaw + mk[2], 0.04)
+		while float(m.get("_t")) < mk[0]:
+			await get_tree().process_frame
+			seg_peak = maxf(seg_peak, RenderingServer.viewport_get_measured_render_time_gpu(vp_rid))
+		gpu_peak = maxf(gpu_peak, seg_peak)
+		_shot(dir, mk[1])
+		var roar: AudioStreamPlayer = m.get("_roar")
+		print("  %s  meteor t=%.2f  impacted=%s  roar playing=%s %.1f dB  gpu peak before it %.2f ms" % [mk[1], m.get("_t"), m.get("_impact_t") >= 0.0, roar.playing, roar.volume_db, seg_peak])
+	# Walk-up view of the crater, third person, a little later.
+	rig.set_view(0, yaw, -0.25)
+	await _frames(30)
+	_shot(dir, "22_meteor_i_crater")
+	# Close-up: stand 18 m from the crater, looking at the burnt patch.
+	var terrain: Terrain = get_tree().current_scene.get_node("Terrain")
+	var p: Player = FX.player
+	var back := Vector2(p.global_position.x - m.to.x, p.global_position.z - m.to.z).normalized() * 18.0
+	var stand := Vector2(m.to.x, m.to.z) + back
+	p.global_position = Vector3(stand.x, terrain.get_height(stand.x, stand.y) + 0.1, stand.y)
+	p.velocity = Vector3.ZERO
+	rig.set_view(0, atan2(back.x, back.y), -0.45)
+	await _frames(40)
+	_shot(dir, "22_meteor_j_burnt")
+	print("METEOR impact at %s  gpu peak %.2f ms" % [m.to, gpu_peak])
+	get_tree().quit()
+
+
+## --stars=<dir>: forces a shooting star into view every time slot and takes a
+## burst of screenshots, to check how they look.
+func _run_stars(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	AudioServer.set_bus_mute(0, true)
+	await _frames(90)
+	var rig := _rig()
+	rig.set_view(1, rig.yaw + 0.8, 0.35)
+	await _frames(20)
+	var cam := get_viewport().get_camera_3d()
+	var fwd := -cam.global_basis.z
+	var sky_mat := cam.get_world_3d().environment.sky.sky_material as ShaderMaterial
+	sky_mat.set_shader_parameter("shooting_star_focus", Vector4(fwd.x, fwd.y + 0.15, fwd.z, 1.0))
+	var t0 := Time.get_ticks_msec()
+	var i := 0
+	while Time.get_ticks_msec() - t0 < 12000:
+		await get_tree().create_timer(0.2).timeout
+		_shot(dir, "23_star_%02d" % i)
+		i += 1
+	get_tree().quit()
+
+
+## --rocks=<dir>: looks at the boulders from a few distances and sides.
+func _run_rocks(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	AudioServer.set_bus_mute(0, true)
+	var vp_rid := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(vp_rid, true)
+	await _frames(120)
+	var rig := _rig()
+	var p: Player = FX.player
+	var field: RockField = get_tree().current_scene.get_node("Rocks")
+	var terrain: Terrain = get_tree().current_scene.get_node("Terrain")
+	var gpu := 0.0
+	for i in 60:
+		await get_tree().process_frame
+		gpu += RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
+	print("PERF gpu=%.2f ms  primitives=%d" % [gpu / 60.0, Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
+	for vis in [false, true, false, true]:
+		field.visible = vis
+		await _frames(20)
+		var g2 := 0.0
+		for i in 60:
+			await get_tree().process_frame
+			g2 += RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
+		print("PERF rocks=%s gpu=%.2f ms" % [vis, g2 / 60.0])
+	var md := FX.moon_dir()
+	var moon_yaw := atan2(-md.x, -md.z) # (the first view may look off to one side of it)
+	_shot(dir, "30_start")
+	rig.set_view(0, moon_yaw + PI * 0.6, -0.1)
+	await _frames(20)
+	_shot(dir, "31_start_side")
+	rig.set_view(0, moon_yaw + PI, -0.1)
+	await _frames(20)
+	_shot(dir, "32_start_away")
+	# Walk up to the two showcase outcrops and the biggest erratic: from the moon side, and from behind.
+	for k in 3:
+		var r: Dictionary = field.rocks[[0, _first_big(field, 1), _biggest(field)][k]]
+		var c: Vector3 = r.pos
+		var rad: float = r.radius
+		for side in [["lit", 0.0], ["shade", PI], ["side", PI * 0.5]]:
+			var yaw: float = moon_yaw + side[1]
+			# Stand on the far side of the rock from where the camera looks.
+			var back := Vector3(sin(yaw), 0, cos(yaw)) # camera looks along -back
+			var at := c + back * (rad * 2.2 + 3.0)
+			p.global_position = Vector3(at.x, terrain.get_height(at.x, at.z) + 0.1, at.z)
+			p.velocity = Vector3.ZERO
+			p.reset_physics_interpolation()
+			rig.set_view(0, yaw, -0.18)
+			await _frames(40)
+			_shot(dir, "%d_rock%d_%s" % [33 + k, k, side[0]])
+		# Close look in first person.
+		var yaw2: float = moon_yaw + PI * 0.75
+		var back2 := Vector3(sin(yaw2), 0, cos(yaw2))
+		var at2 := c + back2 * (rad * 1.3 + 1.0)
+		p.global_position = Vector3(at2.x, terrain.get_height(at2.x, at2.z) + 0.1, at2.z)
+		p.reset_physics_interpolation()
+		rig.set_view(1, yaw2, -0.35)
+		await _frames(40)
+		_shot(dir, "%d_rock%d_close" % [33 + k, k])
+		var at3 := c + back2 * (rad * 0.9 + 1.2)
+		p.global_position = Vector3(at3.x, terrain.get_height(at3.x, at3.z) + 0.1, at3.z)
+		p.reset_physics_interpolation()
+		rig.set_view(1, yaw2, -0.2)
+		await _frames(40)
+		_shot(dir, "%d_rock%d_macro" % [33 + k, k])
+	get_tree().quit()
+
+
+func _first_big(field: RockField, from: int) -> int:
+	for i in range(from, field.rocks.size()):
+		if field.rocks[i].radius > 2.0:
+			return i
+	return from
+
+
+## Usage: godot --path . --windowed --position 30000,30000 -- --beetles=<dir>
+## Pours the F2 swarm, screenshots it from third person and from a low close
+## camera, and prints the live count and simulation/GPU cost.
+func _run_beetles(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	AudioServer.set_bus_mute(0, true)
+	var vp_rid := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(vp_rid, true)
+	await _frames(120)
+	var rig := _rig()
+	rig.set_view(0, rig.yaw, -0.18)
+	await _frames(60)
+	var base := 0.0
+	for k in 120:
+		await get_tree().process_frame
+		base += RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
+	print("  baseline (no beetles) gpu avg %.2f ms" % (base / 120.0))
+	var t0 := Time.get_ticks_msec()
+	var swarm: BeetleSwarm = get_tree().current_scene.spawn_beetles()
+	var at: Vector3 = FX.player.global_position + Vector3(sin(rig.yaw), 0.0, cos(rig.yaw)) * -swarm.spawn_distance
+	var marks := [[0.35, "40_beetles_a_pour"], [0.9, "40_beetles_b_rain"], [1.6, "40_beetles_c_land"],
+		[3.0, "40_beetles_d_scatter"], [6.0, "40_beetles_e_flyoff"], [12.0, "40_beetles_f_later"]]
+	var close := Camera3D.new()
+	close.fov = 50.0
+	get_tree().current_scene.add_child(close)
+	for mk in marks:
+		var gpu_peak := 0.0
+		var sim_peak := 0.0
+		var sim_sum := 0.0
+		var gpu_sum := 0.0
+		var nf := 0
+		while (Time.get_ticks_msec() - t0) / 1000.0 < mk[0]:
+			await get_tree().process_frame
+			gpu_peak = maxf(gpu_peak, RenderingServer.viewport_get_measured_render_time_gpu(vp_rid))
+			sim_peak = maxf(sim_peak, swarm.sim_ms)
+			sim_sum += swarm.sim_ms
+			gpu_sum += RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
+			nf += 1
+		_shot(dir, mk[1])
+		print("  %s  alive=%d  sim avg %.2f peak %.2f ms  gpu avg %.2f peak %.2f ms  frames=%d  draws=%d" % [mk[1], swarm.alive(), sim_sum / maxi(nf, 1), sim_peak, gpu_sum / maxi(nf, 1), gpu_peak, nf,
+			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)])
+		if mk[0] == 1.6 or mk[0] == 3.0:
+			# Low close-up beside the landing spot.
+			var terrain: Terrain = get_tree().current_scene.get_node("Terrain")
+			var side := Vector3(cos(rig.yaw), 0.0, -sin(rig.yaw)) * 1.3
+			var p := at + side
+			close.global_position = Vector3(p.x, terrain.get_height(p.x, p.z) + 0.55, p.z)
+			close.look_at(Vector3(at.x, terrain.get_height(at.x, at.z) + 0.1, at.z))
+			close.make_current()
+			await _frames(2)
+			_shot(dir, mk[1] + "_close")
+			rig.cam.make_current()
+	get_tree().quit()
+
+
+## --fireflies=<dir>: puts three firefly groups in front of the first-person
+## view (near, mid, far), screenshots them over ~12 s as they sync up, and a
+## close look at one firefly. Prints count and CPU/GPU cost.
+func _run_fireflies(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	AudioServer.set_bus_mute(0, true)
+	var vp_rid := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(vp_rid, true)
+	var scene := get_tree().current_scene
+	var ff: FireflySwarm = scene.fireflies
+	ff.enabled = false # only our groups
+	ff.group_lights = not _args.has("nolights")
+	await _frames(120)
+	var rig := _rig()
+	rig.set_view(1, rig.yaw, -0.08)
+	await _frames(60)
+	var base := 0.0
+	for k in 180:
+		await get_tree().process_frame
+		base += RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
+	print("  baseline (map groups only, none in view nearby) gpu avg %.2f ms" % (base / 180.0))
+	var fwd := Vector3(sin(rig.yaw), 0.0, cos(rig.yaw)) * -1.0
+	var side := Vector3(cos(rig.yaw), 0.0, -sin(rig.yaw))
+	var p: Vector3 = FX.player.global_position
+	for spot in [[4.0, -1.0], [10.0, 3.0], [22.0, -6.0]]:
+		ff.spawn_group(p + fwd * spot[0] + side * spot[1])
+	print("  fireflies alive=%d in %d groups" % [ff.alive(), ff.group_count()])
+	var t0 := Time.get_ticks_msec()
+	for mk in [[3.0, "45_fireflies_a"], [5.2, "45_fireflies_b"], [8.0, "45_fireflies_c"], [12.0, "45_fireflies_d"]]:
+		var gpu := 0.0
+		var sim := 0.0
+		var nf := 0
+		while (Time.get_ticks_msec() - t0) / 1000.0 < mk[0]:
+			await get_tree().process_frame
+			gpu += RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
+			sim += ff.sim_ms
+			nf += 1
+		_shot(dir, mk[1])
+		print("  %s  sim avg %.3f ms  gpu avg %.2f ms" % [mk[1], sim / maxi(nf, 1), gpu / maxi(nf, 1)])
+	# How the groups are spread over the map.
+	var mind := INF
+	var far_n := 0
+	for a in ff._groups:
+		if a.center.distance_to(p) > 60.0:
+			far_n += 1
+		for b in ff._groups:
+			if a != b:
+				mind = minf(mind, Vector2(a.center.x - b.center.x, a.center.z - b.center.z).length())
+	print("  groups=%d (%d farther than 60 m)  closest pair %.0f m  flies=%d" % [ff.group_count(), far_n, mind, ff.alive()])
+	# Close-up: a camera 25 cm from one firefly of the near group.
+	var g = ff._groups[0]
+	var f = g.flies[0]
+	var close := Camera3D.new()
+	close.fov = 40.0
+	close.near = 0.01
+	scene.add_child(close)
+	close.make_current()
+	for k in 3:
+		for i in 25:
+			close.global_position = f.pos + side * 0.22 + Vector3.UP * 0.05
+			close.look_at(f.pos)
+			await get_tree().process_frame
+		_shot(dir, "45_fireflies_close_%d" % k)
+	for v in 2:
+		var yaw: float = rig.yaw + PI * v
+		close.fov = 60.0
+		close.global_position = p + Vector3.UP * 25.0
+		close.rotation = Vector3(-0.2, yaw, 0.0)
+		await _frames(20)
+		_shot(dir, "45_fireflies_overview_%d" % v)
+	get_tree().quit()
+
+
+## --hands=<dir>: first person, presses F3 and screenshots the hands rising
+## (backs toward you), turning inward and showing the palms; once facing the
+## moon and once with the moon behind you.
+func _run_hands(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	AudioServer.set_bus_mute(0, true)
+	await _frames(90)
+	var rig := _rig()
+	var hands: FirstPersonHands = rig.get_node("Pitch/SpringArm/Camera/Hands")
+	var m := FX.moon_dir()
+	var moon_yaw := atan2(-m.x, -m.z)
+	for view in [["moonward", moon_yaw], ["moon_behind", moon_yaw + PI]]:
+		rig.set_view(1, view[1], -0.05)
+		await _frames(10)
+		hands.inspecting = true
+		hands.set("_since_toggle", 0.0)
+		var t0 := Time.get_ticks_msec()
+		for mark in [[0.45, "a_lifting"], [1.4, "b_backs"], [2.6, "c_turning"], [3.3, "d_inward"], [5.5, "e_palms"]]:
+			while Time.get_ticks_msec() - t0 < mark[0] * 1000.0:
+				await get_tree().process_frame
+			_shot(dir, "24_hands_%s_%s" % [view[0], mark[1]])
+		hands.inspecting = false
+		hands.set("_since_toggle", 0.0)
+		await get_tree().create_timer(1.2).timeout
+		_shot(dir, "24_hands_%s_f_lowered" % view[0])
+	get_tree().quit()
+
+
+## Lake reflections: from the shore across the water toward the moon (its
+## glitter path), away from it (mirrored stars), then from the spawn hill.
+func _run_lake(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	await _frames(120)
+	var rig := _rig()
+	var p: Player = FX.player
+	var terrain: Terrain = get_tree().current_scene.get_node("Terrain")
+	var m := FX.moon_dir()
+	var to_moon := Vector2(m.x, m.z).normalized()
+	var moon_yaw := atan2(-m.x, -m.z)
+	# Shore points: walk out from the lake centre until the ground is dry.
+	for spec in [["lake_01_moonward", -to_moon, moon_yaw], ["lake_02_stars", to_moon, moon_yaw + PI]]:
+		var d: Vector2 = spec[1]
+		var at := terrain.lake_center
+		while terrain.lake_dn(at.x, at.y) < 1.04:
+			at += d
+		p.global_position = Vector3(at.x, terrain.get_height(at.x, at.y) + 0.1, at.y)
+		p.velocity = Vector3.ZERO
+		for v in [["_third", rig.Mode.THIRD, -0.08], ["_first", rig.Mode.FIRST, -0.12], ["_down", rig.Mode.THIRD, -0.4]]:
+			rig.set_view(v[1], spec[2], v[2])
+			await _frames(40)
+			_shot(dir, spec[0] + v[0])
+	get_tree().quit()
+
+
+## Usage: godot --path . --windowed --position 30000,30000 -- --crows=<dir>
+## Close camera on the crows of the first outcrop (perched), then the player
+## jogs up to them; shots of the take-off, the flight and, following one crow,
+## its landing on another rock. Prints each crow's state along the way.
+func _run_crows(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	AudioServer.set_bus_mute(0, true)
+	await _frames(150)
+	var flock: CrowFlock = get_tree().current_scene.get_node("Crows")
+	if flock.crows.is_empty():
+		print("  no crows")
+		get_tree().quit()
+		return
+	var perch: Dictionary = flock.perches[0]
+	var top: Vector3 = perch.center
+	var cam := Camera3D.new()
+	cam.fov = 40.0
+	get_tree().current_scene.add_child(cam)
+	var p: Player = FX.player
+	var side := (top - p.global_position)
+	side.y = 0.0
+	side = side.normalized()
+	# Close view from the player's side of the rock, a little above the top.
+	cam.global_position = top - side * 3.2 + Vector3(0.0, 0.9, 0.0) + side.cross(Vector3.UP) * 1.2
+	cam.look_at(top + Vector3.UP * 0.15)
+	cam.make_current()
+	for k in 3:
+		await get_tree().create_timer(1.3).timeout
+		_shot(dir, "45_crows_a_perched_%d" % k)
+	print("  states: ", flock.crows.map(func(c: Crow) -> String: return Crow.State.keys()[c.state]))
+	# The player steps up to the rock: the crows there take off.
+	p.global_position = top - side * 6.0
+	p.global_position.y = flock.terrain.get_height(p.global_position.x, p.global_position.z) + 0.1
+	p.reset_physics_interpolation()
+	var t0 := Time.get_ticks_msec()
+	for mk in [[0.4, "b_takeoff"], [0.9, "c_takeoff"], [1.6, "d_climb"]]:
+		while Time.get_ticks_msec() - t0 < mk[0] * 1000.0:
+			await get_tree().process_frame
+		_shot(dir, "45_crows_" + mk[1])
+	# Follow one leaver until it has landed somewhere else.
+	var leaver: Crow = null
+	for c in flock.crows:
+		if c.state != Crow.State.PERCHED:
+			leaver = c
+			break
+	print("  states: ", flock.crows.map(func(c: Crow) -> String: return Crow.State.keys()[c.state]))
+	if leaver == null:
+		print("  nobody left the rock")
+		get_tree().quit()
+		return
+	var shots := 0
+	var next_shot := 2.5
+	while (Time.get_ticks_msec() - t0) / 1000.0 < 40.0:
+		await get_tree().process_frame
+		var cp := leaver.global_position
+		var fwd := leaver.global_basis.z
+		var desired := cp - Vector3(fwd.x, 0.0, fwd.z).normalized() * 2.6 + Vector3(0.0, 0.7, 0.0) + leaver.global_basis.x * 1.4
+		cam.global_position = cam.global_position.lerp(desired, 0.12)
+		cam.look_at(cp + Vector3.UP * 0.1)
+		var t := (Time.get_ticks_msec() - t0) / 1000.0
+		if t > next_shot and leaver.state == Crow.State.FLY and shots < 4:
+			_shot(dir, "45_crows_e_fly_%d" % shots)
+			shots += 1
+			next_shot = t + 2.0
+		if leaver.state == Crow.State.LAND:
+			await _track(cam, leaver, 0.35)
+			_shot(dir, "45_crows_f_landing")
+			await _track(cam, leaver, 1.5)
+			_shot(dir, "45_crows_g_landed")
+			print("  landed after %.1f s at %s" % [t, leaver.global_position])
+			break
+	print("  states: ", flock.crows.map(func(c: Crow) -> String: return Crow.State.keys()[c.state]))
+	get_tree().quit()
+
+
+## Keeps a camera on a crow (behind and beside it) for `secs` seconds.
+func _track(cam: Camera3D, c: Crow, secs: float) -> void:
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < secs * 1000.0:
+		await get_tree().process_frame
+		var cp := c.global_position
+		var fwd := c.global_basis.z
+		var desired := cp - Vector3(fwd.x, 0.0, fwd.z).normalized() * 2.0 + Vector3(0.0, 0.6, 0.0) + c.global_basis.x * 1.0
+		cam.global_position = cam.global_position.lerp(desired, 0.15)
+		cam.look_at(cp + Vector3.UP * 0.12)
+
+
+## --mountains=<dir>: the first view, then turned toward the mountain range
+## (World.mountain_bearing_deg), first and third person.
+func _run_mountains(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	await _frames(120)
+	var rig := _rig()
+	var start: float = rig.yaw
+	var bearing := deg_to_rad(float(get_tree().current_scene.get("mountain_bearing_deg")))
+	_shot(dir, "26_mtn_a_start")
+	for v in [["26_mtn_b_first", 1, start + bearing, 0.08], ["26_mtn_c_third", 0, start + bearing, -0.05],
+			["26_mtn_d_wide_left", 1, start + bearing + 0.6, 0.08], ["26_mtn_e_wide_right", 1, start + bearing - 0.6, 0.08]]:
+		rig.set_view(v[1], v[2], v[3])
+		await _frames(40)
+		_shot(dir, v[0])
+	get_tree().quit()
+
+
+## --crowspawn=<dir>: presses F4 (spawn_crow) and screenshots from the
+## third-person camera as the crow appears, takes off and flies away.
+func _run_crowspawn(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	await _frames(150)
+	var rig := _rig()
+	rig.set_view(0, rig.yaw, -0.12)
+	await _frames(30)
+	var c: Crow = get_tree().current_scene.spawn_crow()
+	if c == null:
+		print("  no crow spawned")
+		get_tree().quit()
+		return
+	var t0 := Time.get_ticks_msec()
+	for mk in [[0.3, "a_spawned"], [0.8, "b_looking"], [1.4, "c_takeoff"], [2.0, "d_rising"], [3.0, "e_away"], [5.0, "f_far"]]:
+		while Time.get_ticks_msec() - t0 < mk[0] * 1000.0:
+			await get_tree().process_frame
+		_shot(dir, "46_crowspawn_" + mk[1])
+		print("  %s  state=%s  pos=%s  dist=%.1f" % [mk[1], Crow.State.keys()[c.state], c.global_position, c.global_position.distance_to(FX.player.global_position)])
+	get_tree().quit()
+
+
+## --bird=<dir>: presses 1, flies forward, turns, speeds up and hovers with
+## the ten circling crows (first-person shots plus one from outside), then
+## presses 1 again. Prints how far the crows keep from the camera.
+func _run_bird(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+	await _frames(150)
+	var world := get_tree().current_scene
+	var flock: CrowFlock = world.get_node("Crows")
+	var bird: BirdCam = world.get_node("BirdCam")
+	world.toggle_bird()
+	var steps := [
+		[2.0, "a_takeoff", "", Vector2.ZERO],
+		[3.0, "b_forward", "move_forward", Vector2.ZERO],
+		[3.0, "c_turn", "", Vector2(0.5, 0.0)],
+		[2.5, "d_fast", "move_forward", Vector2(-0.3, 0.12)],
+		[2.5, "e_hover", "move_back", Vector2(0.2, -0.1)],
+		[7.0, "e2_ride", "", Vector2.ZERO], # hands off: the flock carries you
+	]
+	for st in steps:
+		if st[2] != "":
+			Input.action_press(st[2])
+		bird.steer = st[3]
+		var t0 := Time.get_ticks_msec()
+		var dmin := INF
+		var dmax := 0.0
+		var low := INF
+		while Time.get_ticks_msec() - t0 < st[0] * 1000.0:
+			await get_tree().process_frame
+			for c in flock.escort:
+				var d := c.global_position.distance_to(bird.global_position)
+				dmin = minf(dmin, d)
+				dmax = maxf(dmax, d)
+				var g := flock.terrain.get_height(c.global_position.x, c.global_position.z)
+				if flock.terrain.lake_enabled:
+					g = maxf(g, flock.terrain.water_level)
+				low = minf(low, c.global_position.y - g)
+		_shot(dir, "47_bird_" + st[1])
+		var fl: Dictionary = flock.flow_for(bird.global_position)
+		print("  %s  flock %.1f m/s  speed %.1f m/s  height %.1f m  crows %.1f-%.1f m away  lowest %.1f m over ground  %d fps  cpu %.1f ms" % [st[1], (fl.vel as Vector3).length() if not fl.is_empty() else 0.0, bird.velocity.length(),
+			bird.global_position.y - flock.terrain.get_height(bird.global_position.x, bird.global_position.z), dmin, dmax, low, Engine.get_frames_per_second(), Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0])
+		if st[2] != "":
+			Input.action_release(st[2])
+	bird.steer = Vector2.ZERO
+	# From outside: behind, above and to the side of the bird.
+	var out := Camera3D.new()
+	out.fov = 60.0
+	world.add_child(out)
+	var b := bird.global_basis
+	out.global_position = bird.global_position + b.z * 14.0 + Vector3.UP * 7.0 + b.x * 6.0
+	out.look_at(bird.global_position)
+	out.attributes = bird.cam.attributes
+	out.make_current()
+	await _frames(3)
+	_shot(dir, "47_bird_f_outside")
+	# Close from above one crow: is its back dark as it should be?
+	var near: Crow = flock.escort[0]
+	for k in 3:
+		var cb := near.global_basis
+		out.global_position = near.global_position - cb.z * 1.6 + Vector3.UP * (1.8 if k == 0 else -1.2)
+		out.look_at(near.global_position)
+		await _frames(1)
+		_shot(dir, "47_bird_f_close_%s" % ("above" if k == 0 else "below"))
+	out.queue_free()
+	bird.cam.make_current()
+	world.toggle_bird()
+	await get_tree().create_timer(5.0).timeout
+	_shot(dir, "47_bird_g_back")
+	var states := {}
+	for c in flock.crows:
+		var k: String = Crow.State.keys()[c.state]
+		states[k] = states.get(k, 0) + 1
+	print("  back on foot: %d crows %s, escort %d" % [flock.crows.size(), states, flock.escort.size()])
+	get_tree().quit()
+
+
+func _biggest(field: RockField) -> int:
+	var best := 0
+	for i in field.rocks.size():
+		if field.rocks[i].radius > field.rocks[best].radius:
+			best = i
+	return best
+
+
+func _print_escort(flock: CrowFlock) -> void:
+	var states := {}
+	for c in flock.escort:
+		var k: String = Crow.State.keys()[c.state]
+		states[k] = states.get(k, 0) + 1
+	print("  escort: %s" % [states])
+
+
+## --birdland=<dir>: key 1, then sinks slowly onto the first crow outcrop and
+## lands; checks W does not take off but walks, counts the crows coming down
+## over 30 s, screenshots from the rock and outside, then takes off (Space).
+func _run_birdland(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	await _frames(150)
+	var world := get_tree().current_scene
+	var flock: CrowFlock = world.get_node("Crows")
+	var bird: BirdCam = world.get_node("BirdCam")
+	world.toggle_bird()
+	await get_tree().create_timer(2.0).timeout
+	# The biggest outcrop near the start, for a view over the grass.
+	var top: Vector3 = flock.perches[0].center
+	for p in flock.perches:
+		if (p.center as Vector3).distance_to(FX.player.global_position) < 120.0 and p.radius > 3.0:
+			top = p.center
+			break
+	bird.global_position = top + Vector3(0.0, 4.5, 0.0)
+	bird.velocity = Vector3.ZERO
+	bird.set("_speed", 0.0)
+	bird.set("_no_land", 0.0)
+	Input.action_press("move_back")
+	Input.action_press("crouch")
+	var t0 := Time.get_ticks_msec()
+	while bird.phase == BirdCam.Phase.FLYING and Time.get_ticks_msec() - t0 < 8000:
+		await get_tree().process_frame
+	Input.action_release("move_back")
+	Input.action_release("crouch")
+	print("  bird %s after %.1f s (rock top %s)" % [BirdCam.Phase.keys()[bird.phase], (Time.get_ticks_msec() - t0) / 1000.0, top])
+	await get_tree().create_timer(1.0).timeout
+	_print_escort(flock)
+	# W walks, it does not take off.
+	var p0 := bird.global_position
+	Input.action_press("move_forward")
+	await get_tree().create_timer(2.0).timeout
+	Input.action_release("move_forward")
+	print("  after 2 s of W: %s, walked %.2f m (height change %.2f m)" % [BirdCam.Phase.keys()[bird.phase],
+		Vector2(bird.global_position.x - p0.x, bird.global_position.z - p0.z).length(), bird.global_position.y - p0.y])
+	for t in [8.0, 18.0, 30.0]:
+		while Time.get_ticks_msec() - t0 < t * 1000.0:
+			await get_tree().process_frame
+		print("  %.0f s on the rock:" % t)
+		_print_escort(flock)
+	bird.set("_pitch", -0.28)
+	for k in 4:
+		bird.set("_yaw", k * TAU / 4.0)
+		await _frames(3)
+		_shot(dir, "48_birdland_a_onrock_%d" % k)
+	var out := Camera3D.new()
+	out.fov = 55.0
+	world.add_child(out)
+	out.attributes = bird.cam.attributes
+	out.global_position = top + Vector3(7.0, 4.0, 7.0)
+	out.look_at(top)
+	out.make_current()
+	await _frames(3)
+	_shot(dir, "48_birdland_b_outside")
+	bird.cam.make_current()
+	bird.set("_pitch", 0.0)
+	Input.action_press("jump")
+	await get_tree().create_timer(0.4).timeout
+	Input.action_release("jump")
+	await get_tree().create_timer(2.0).timeout
+	_shot(dir, "48_birdland_c_takeoff")
+	print("  bird %s at %.1f m over the rock" % [BirdCam.Phase.keys()[bird.phase], bird.global_position.y - top.y])
+	_print_escort(flock)
+	get_tree().quit()
+
+
+
+
+## --transform=<dir>: a fixed camera 6 m beside the player; presses 1 and
+## screenshots the body bursting into crows, then where the crows are.
+func _run_transform(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	await _frames(150)
+	var world := get_tree().current_scene
+	var flock: CrowFlock = world.get_node("Crows")
+	var p: Player = FX.player
+	var rig := _rig()
+	rig.set_view(0, rig.yaw, -0.1)
+	await _frames(20)
+	var side := Vector3(cos(rig.yaw), 0.0, -sin(rig.yaw))
+	var cam := Camera3D.new()
+	cam.fov = 60.0
+	world.add_child(cam)
+	cam.attributes = rig.cam.attributes
+	cam.global_position = p.global_position + side * 6.0 + Vector3.UP * 1.6
+	cam.look_at(p.global_position + Vector3.UP * 1.6)
+	cam.make_current()
+	await _frames(3)
+	_shot(dir, "49_transform_0_before")
+	world.toggle_bird()
+	cam.make_current() # keep watching from the side
+	var t0 := Time.get_ticks_msec()
+	for mk in [[0.12, "1"], [0.35, "2"], [0.7, "3"], [1.3, "4"], [2.5, "5"]]:
+		while Time.get_ticks_msec() - t0 < mk[0] * 1000.0:
+			await get_tree().process_frame
+		_shot(dir, "49_transform_" + mk[1])
+		var d := 0.0
+		for c in flock.escort:
+			d += c.global_position.distance_to(p.global_position + Vector3.UP * 1.2)
+		print("  %.2f s: %d crows, avg %.1f m from the body, player visible %s (process frame %d, fps %d)" % [mk[0], flock.escort.size(), d / maxi(flock.escort.size(), 1), p.is_visible_in_tree(), Engine.get_process_frames(), Engine.get_frames_per_second()])
+	get_tree().quit()

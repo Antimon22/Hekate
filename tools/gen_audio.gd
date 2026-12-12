@@ -1,12 +1,12 @@
 extends SceneTree
-## Synthesises the night soundscape into res://audio/gen/*.wav (run once,
+## Synthesises the night soundscape into res://worlds/shadow/audio/gen/*.wav (run once,
 ## re-run after changing a recipe). Everything is procedural: no recordings.
 ## The wind/grass files are neutral "material"; audio/night_audio.gd shapes
 ## them live (filters, volume, panning) from the wind you see in the field.
 ##
 ## Usage: godot --headless --path . -s res://tools/gen_audio.gd
 
-const OUT := "res://audio/gen/"
+const OUT := "res://worlds/shadow/audio/gen/"
 var rng := RandomNumberGenerator.new()
 
 

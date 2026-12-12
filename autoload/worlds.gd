@@ -1,0 +1,153 @@
+extends Node
+## The worlds of Hekate and travel between them. Worlds are joined by doors
+## (Portal): walk through one and the screen fades to black, the next world
+## loads, and you step out of its door back to this one.
+##
+## Each world scene places the player itself; it asks arrived_from() which
+## world you came from, to put you in front of the matching door.
+
+signal arrived(world_id: String)
+
+const WORLDS := {
+	"lobby": {"title": "Lobby", "scene": "res://worlds/lobby/lobby.tscn"},
+	"shadow": {"title": "Shadow", "scene": "res://worlds/shadow/shadow.tscn"},
+}
+## Order = index sent over the network (Net), so only ever append.
+const ORDER := ["lobby", "shadow"]
+
+var traveling := false
+var _from := ""
+var _layer: CanvasLayer
+var _black: ColorRect
+var _title: Label
+
+
+func _ready() -> void:
+	_layer = CanvasLayer.new()
+	_layer.layer = 90
+	add_child(_layer)
+	_black = ColorRect.new()
+	_black.color = Color.BLACK
+	_black.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_black.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_black.modulate.a = 0.0
+	_layer.add_child(_black)
+	_title = Label.new()
+	_title.set_anchors_preset(Control.PRESET_CENTER)
+	_title.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_title.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_title.add_theme_font_size_override("font_size", 54)
+	_title.add_theme_color_override("font_color", Color(0.75, 0.85, 1.0))
+	_black.add_child(_title)
+	# --world=<id>: start straight in that world instead of the lobby (tests, work on one world).
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--world="):
+			var id := a.trim_prefix("--world=")
+			if WORLDS.has(id) and id != "lobby":
+				get_tree().change_scene_to_file.call_deferred(WORLDS[id].scene)
+
+
+## The world the current scene is ("lobby", "shadow", ...; "" if none).
+func current_id() -> String:
+	var scene := get_tree().current_scene
+	if scene == null:
+		return ""
+	for id in WORLDS:
+		if WORLDS[id].scene == scene.scene_file_path:
+			return id
+	return ""
+
+
+func index_of(id: String) -> int:
+	return ORDER.find(id)
+
+
+func title_of(id: String) -> String:
+	return WORLDS[id].title if WORLDS.has(id) else id
+
+
+## Where the player came from (the door to stand in front of); "" on a fresh start.
+func arrived_from() -> String:
+	return _from
+
+
+## Walk through a door: fade out, load the world, fade in.
+func travel(to: String) -> void:
+	if traveling or not WORLDS.has(to):
+		return
+	traveling = true
+	_from = current_id()
+	_title.text = title_of(to)
+	var tw := create_tween()
+	tw.tween_property(_black, "modulate:a", 1.0, 0.45)
+	await tw.finished
+	# Two frames so the black screen and the name are shown before the
+	# (blocking) load and the world's own set-up.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	get_tree().change_scene_to_file(WORLDS[to].scene)
+	await get_tree().scene_changed
+	await get_tree().process_frame
+	traveling = false
+	arrived.emit(to)
+	tw = create_tween()
+	tw.tween_interval(0.25)
+	tw.tween_property(_black, "modulate:a", 0.0, 0.8)
+
+
+# ---------------------------------------------------------------- testing ----
+## --travelshots=<dir>: a round trip with screenshots: the lobby, at the
+## Shadow door, through it, Shadow and its door back, through it again.
+func _enter_tree() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--travelshots="):
+			_travel_test.call_deferred(a.trim_prefix("--travelshots="))
+
+
+func _shot(dir: String, label: String) -> void:
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png("%s/%s.png" % [dir, label])
+	print("[worlds] shot %s in %s" % [label, current_id()])
+
+
+func _wait(s: float) -> void:
+	await get_tree().create_timer(s).timeout
+
+
+func _walk_until(world: String, limit: float) -> void:
+	Input.action_press("move_forward")
+	var t := 0.0
+	while current_id() != world and t < limit:
+		await _wait(0.25)
+		t += 0.25
+	Input.action_release("move_forward")
+	while traveling:
+		await _wait(0.1)
+
+
+func _travel_test(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	await _wait(4.0)
+	await _shot(dir, "1_lobby")
+	var p := FX.player as Player
+	p.global_position = Vector3(0.0, 0.05, -4.5)
+	p.reset_physics_interpolation()
+	p.rig.yaw = 0.0
+	await _wait(1.5)
+	await _shot(dir, "2_shadow_door")
+	await _walk_until("shadow", 20.0)
+	await _wait(3.0)
+	await _shot(dir, "3_shadow")
+	p = FX.player as Player
+	var door := get_tree().current_scene.find_child("LobbyDoor", true, false) as Node3D
+	var to_door := door.global_position - p.global_position
+	print("[worlds] player %s door %s door front %s" % [p.global_position, door.global_position, door.global_basis.z])
+	p.rig.yaw = atan2(-to_door.x, -to_door.z) # look straight at it
+	await _wait(1.5)
+	await _shot(dir, "4_lobby_door")
+	await _walk_until("lobby", 20.0)
+	await _wait(3.0)
+	await _shot(dir, "5_lobby_back")
+	get_tree().quit()
