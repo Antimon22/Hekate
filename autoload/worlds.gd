@@ -105,8 +105,18 @@ func _enter_tree() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--travelshots="):
 			_travel_test.call_deferred(a.trim_prefix("--travelshots="))
+		if a.begins_with("--travelto="): # --travelto=<id>:<seconds>: travel there after a while
+			var p := a.trim_prefix("--travelto=").split(":")
+			_travel_later.call_deferred(p[0], float(p[1]) if p.size() > 1 else 3.0)
 		if a.begins_with("--keyshots="):
 			_key_test.call_deferred(a.trim_prefix("--keyshots="))
+
+
+func _travel_later(id: String, seconds: float) -> void:
+	await _wait(seconds)
+	print("[worlds] travel to %s" % id)
+	await travel(id)
+	print("[worlds] arrived in %s" % current_id())
 
 
 func _shot(dir: String, label: String) -> void:

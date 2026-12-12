@@ -171,7 +171,7 @@ func _physics_process(delta: float) -> void:
 		return
 	_send_t = 0.0
 	var p := FX.player as Player
-	if is_instance_valid(p) and not p.is_remote:
+	if is_instance_valid(p) and not p.is_remote and p.is_inside_tree(): # not while the world changes
 		_state.rpc(Worlds.index_of(Worlds.current_id()), p.global_position, p.body.rotation.y, p.velocity, p.net_flags())
 	if is_instance_valid(local_bird):
 		_bird_state.rpc(local_bird.global_position, local_bird.get("velocity"))
@@ -187,7 +187,7 @@ func puppets() -> Array[Player]:
 
 
 func get_puppet(id: int) -> Player:
-	var pup: Player = _puppets.get(id)
+	var pup: Variant = _puppets.get(id) # untyped: may be a freed puppet (gone with the old world)
 	return pup if is_instance_valid(pup) else null
 
 
@@ -244,13 +244,13 @@ func _state(world: int, pos: Vector3, yaw: float, vel: Vector3, flags: int) -> v
 
 
 func _puppet(id: int) -> Player:
-	var pup: Player = _puppets.get(id)
-	if is_instance_valid(pup):
-		return pup
+	var old: Variant = _puppets.get(id) # untyped: may be a freed puppet (gone with the old world)
+	if is_instance_valid(old):
+		return old
 	var scene := get_tree().current_scene
 	if scene == null:
 		return null
-	pup = PLAYER_SCENE.instantiate() as Player
+	var pup := PLAYER_SCENE.instantiate() as Player
 	pup.is_remote = true
 	pup.name = "Remote_%d" % id
 	pup.get_node("CameraRig").free() # its camera and hands belong to the other game
@@ -279,7 +279,7 @@ func _name_tag() -> Label3D:
 
 
 func _drop_puppet(id: int) -> void:
-	var pup: Player = _puppets.get(id)
+	var pup: Variant = _puppets.get(id) # untyped: may be a freed puppet (gone with the old world)
 	if is_instance_valid(pup):
 		pup.queue_free()
 	_puppets.erase(id)
@@ -428,8 +428,8 @@ func _process(_delta: float) -> void:
 	var cam := get_viewport().get_camera_3d()
 	var from := cam.global_position if cam and cam.is_inside_tree() else (me.global_position if is_instance_valid(me) and me.is_inside_tree() else Vector3.ZERO)
 	for id in _puppets:
-		var pup: Player = _puppets[id]
-		if not is_instance_valid(pup):
+		var pup: Variant = _puppets[id] # untyped: may be a freed puppet (gone with the old world)
+		if not is_instance_valid(pup) or not pup.is_inside_tree():
 			continue
 		var tag := pup.get_node_or_null("NameTag") as Label3D
 		if tag:
@@ -460,8 +460,8 @@ func _run_test(seconds: float) -> void:
 		var line := "[nettest] t=%.0f online=%s players=%d me=%s" % [t, is_online(), player_count(),
 			me.global_position.snapped(Vector3.ONE * 0.01) if is_instance_valid(me) else "-"]
 		for id in _puppets:
-			var pup: Player = _puppets[id]
-			if is_instance_valid(pup):
+			var pup: Variant = _puppets[id]
+			if is_instance_valid(pup) and pup.is_inside_tree():
 				line += " | peer %d at %s vel=%.1f %s" % [id, pup.global_position.snapped(Vector3.ONE * 0.01),
 					Vector2(pup.velocity.x, pup.velocity.z).length(), flags_text(pup.net_flags())]
 		var scene := get_tree().current_scene
