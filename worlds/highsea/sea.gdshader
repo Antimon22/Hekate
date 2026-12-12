@@ -44,6 +44,9 @@ uniform vec3 crest_color : source_color = vec3(0.05, 0.42, 0.38);
 uniform vec3 foam_color : source_color = vec3(0.9, 0.93, 0.95);
 uniform float refraction = 0.05;
 uniform float shaft_strength = 4.0;
+// Something huge below: (centre x, z, heading x, z), (length, width, depth, strength).
+uniform vec4 shade_a = vec4(0.0);
+uniform vec4 shade_b = vec4(1.0, 1.0, 15.0, 0.0);
 
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
@@ -195,6 +198,23 @@ void fragment() {
 			shafts += exp(-sig_t * (t + depth_here / sun_w.y)) * c;
 		}
 		shafts *= step_len * sig_s * shaft_strength * sun_light * (1.0 - storm * 0.85);
+	}
+
+	// Something huge below (leviathan.gd): it blocks the light that would
+	// otherwise come back up out of the deep. Where the refracted view ray
+	// passes its depth, inside its outline, the water goes dark.
+	if (shade_b.w > 0.001) {
+		float down = (v_world.y + shade_b.z) / max(-rd.y, 0.08);
+		vec2 q = (v_world + rd * down).xz - shade_a.xy;
+		vec2 dir = shade_a.zw;
+		float along = dot(q, dir) / (shade_b.x * 0.5);
+		float side = dot(q, vec2(-dir.y, dir.x)) / (shade_b.y * 0.5);
+		// Fuller toward the head, narrow toward the tail.
+		side *= mix(1.0, 2.2, smoothstep(0.2, -1.0, along)); // + along = toward the head
+		float e = along * along + side * side;
+		float mask = (1.0 - smoothstep(0.25, 1.0, e)) * shade_b.w * (1.0 - storm * 0.5);
+		glow *= 1.0 - mask * 0.85;
+		shafts *= 1.0 - mask;
 	}
 
 	// Light through the thin tops of the waves, strongest looking toward the sun.

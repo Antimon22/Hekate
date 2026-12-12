@@ -9,6 +9,7 @@ const FISH := 90
 
 var boat: Node3D ## the school follows it
 var storm := 0.0
+var fright := 0.0 ## 0..1: something huge is near, the school scatters and dives
 var _school: MultiMeshInstance3D
 var _specks: MultiMeshInstance3D
 var _fish_mat: ShaderMaterial
@@ -76,17 +77,17 @@ func update(delta: float, wave_time: float, sun_dir: Vector3) -> void:
 	_speck_mat.set_shader_parameter("fade", 1.0 - smoothstep(0.2, 0.5, storm))
 
 	# The school wanders slowly around under the boat, deeper in a storm.
-	var depth := lerpf(3.2, 9.0, storm) + sin(_t * 0.13) * 0.8
+	var depth := lerpf(3.2, 9.0, maxf(storm, fright)) + sin(_t * 0.13) * 0.8
 	var wander := Vector3(sin(_t * 0.071) * 3.5, -depth, cos(_t * 0.053) * 2.5)
 	var target := Vector3(boat.global_position.x, 0.0, boat.global_position.z) + wander
 	_center = _center.lerp(target, 1.0 - exp(-delta * 0.4))
 	var turn := Basis(Vector3.UP, _t * 0.09)
 	var mm := _school.multimesh
 	for i in FISH:
-		var want := _center + turn * _slot[i]
+		var want := _center + turn * _slot[i] * (1.0 + fright * 1.5)
 		want += Vector3(sin(_t * 0.7 + i), sin(_t * 0.9 + i * 2.1) * 0.3, cos(_t * 0.6 + i * 1.3)) * 0.35
 		var steer := (want - _pos[i]) * 0.9
-		var v := _vel[i].lerp(steer.limit_length(1.6), 1.0 - exp(-delta * 1.8))
+		var v := _vel[i].lerp(steer.limit_length(1.6 + fright * 2.5), 1.0 - exp(-delta * (1.8 + fright * 3.0)))
 		# Keep swimming: a fish never just hangs still.
 		if v.length() < 0.35:
 			v = v.normalized() * 0.35 if v.length() > 0.001 else Vector3.FORWARD * 0.35

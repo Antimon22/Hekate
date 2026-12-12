@@ -80,6 +80,24 @@ func storm_coming() -> bool:
 	return _target > 0.5
 
 
+## Co-op: where the storm stands (where it is heading, how far it has come).
+func state() -> Array:
+	return [_target, _lin]
+
+
+## Take over another player's storm. A real change is announced as by F1;
+## small differences are evened out quietly.
+func apply_state(st: Array) -> void:
+	if st.size() < 2:
+		return
+	var target := float(st[0])
+	if absf(target - _target) > 0.5:
+		set_storm(target > 0.5)
+	_target = target
+	if absf(float(st[1]) - _lin) > 0.02:
+		_lin = move_toward(_lin, float(st[1]), 0.1) # glide over, no jump
+
+
 ## Call up the storm (true) or send it away (false).
 func set_storm(on: bool) -> void:
 	if on == storm_coming():

@@ -702,3 +702,12 @@ func _pbr(id: String, tint: Color, triplanar := 0.0) -> StandardMaterial3D:
 		m.uv1_triplanar = true
 		m.uv1_scale = Vector3.ONE * triplanar
 	return m
+
+
+## For HomeKey (K): the way-home door always stands on the deck, on the
+## centreline between the thwarts, a couple of steps from you: aft of you
+## when you are forward, forward of you when you are aft.
+func home_door_spot(_wanted: Vector3, player_at: Vector3) -> Vector3:
+	var t := (to_local(player_at).z + LENGTH * 0.5) / LENGTH
+	var door_t := 0.72 if t < 0.58 else 0.5
+	return point(Vector3(0.0, FLOOR_Y - 0.02, z_at(door_t)))

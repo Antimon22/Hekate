@@ -2,7 +2,8 @@ extends Node3D
 ## Highsea: open water to every horizon and a small clinker rowboat adrift
 ## on it, lying across the wind and the waves as a drifting boat does. You
 ## arrive through a door on the boat, which sinks away a few seconds later.
-## The wind blows all the time; F1 calls up a storm (and sends it away).
+## The wind blows all the time; F1 calls up a storm (and sends it away),
+## F2 sends something huge gliding by under the boat.
 
 const Waves := preload("res://worlds/highsea/waves.gd")
 const Boat := preload("res://worlds/highsea/boat.gd")
@@ -16,6 +17,7 @@ var sea: Node3D
 var boat: Boat
 var weather: Node3D
 var life: Node3D
+var leviathan: Node3D
 var _spray: GPUParticles3D
 ## Wave clock, the same on every computer (from the system clock), so all
 ## players see the same waves.
@@ -24,6 +26,9 @@ var _boat_at := Vector3.ZERO
 var _yaw := 0.0
 var _bow_prev := Vector3.ZERO
 var _spray_cool := 0.0
+var _share_t := 0.0
+var _known_players := 0
+const SHARE_EVERY := 2.0 ## seconds between telling the others how the sea stands
 
 
 func _ready() -> void:
@@ -46,6 +51,9 @@ func _ready() -> void:
 	life.boat = boat
 	add_child(life)
 	life.setup(sea.caustic_tex, Waves.wind_dir())
+	leviathan = preload("res://worlds/highsea/leviathan.gd").new()
+	leviathan.name = "Leviathan"
+	add_child(leviathan)
 	_yaw = _beam_on()
 	_float(0.0)
 	_bow_prev = boat.point(Vector3(0.0, Boat.sheer(0.0), Boat.z_at(0.0)))
@@ -55,8 +63,10 @@ func _ready() -> void:
 	var key := HomeKey.new()
 	key.name = "HomeKey"
 	key.distance = 1.6 # stays on the boat
-	add_child(key)
+	boat.add_child(key) # the door it calls up stands on the boat and rides along
 	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--highseanet="):
+			add_child(preload("res://worlds/highsea/highsea_nettest.gd").new())
 		if a.begins_with("--highseashots="):
 			var t := preload("res://worlds/highsea/highsea_tests.gd").new()
 			t.dir = a.trim_prefix("--highseashots=")
@@ -65,8 +75,25 @@ func _ready() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	var k := event as InputEventKey
-	if k and k.pressed and not k.echo and k.keycode == KEY_F1 and not Net.typing:
-		toggle_storm()
+	if k and k.pressed and not k.echo and not Net.typing:
+		if k.keycode == KEY_F1:
+			toggle_storm()
+		elif k.keycode == KEY_F2:
+			send_leviathan()
+
+
+## Something huge glides by under the boat, from a random side.
+func send_leviathan() -> void:
+	if leviathan.active:
+		return
+	var angle := randf() * TAU
+	var offset := randf_range(-4.0, 4.0)
+	_leviathan_pass(angle, offset)
+	Net.send_event("leviathan", [angle, offset])
+
+
+func _leviathan_pass(angle: float, offset: float) -> void:
+	leviathan.pass_under(boat.global_position, angle, offset)
 
 
 func toggle_storm() -> void:
@@ -75,10 +102,58 @@ func toggle_storm() -> void:
 	Net.send_event("storm", [on])
 
 
-## Another player called up (or ended) the storm.
-func net_event(event: String, _from_id: int, args: Array) -> void:
+## From the other players: the storm, the giant, and the shared sea.
+func net_event(event: String, from_id: int, args: Array) -> void:
 	if event == "storm" and not args.is_empty():
 		weather.set_storm(bool(args[0]))
+	elif event == "leviathan" and args.size() >= 2:
+		_leviathan_pass(float(args[0]), float(args[1]))
+	elif event == "sea" and args.size() >= 5:
+		# Everyone shares one sea, one boat and one sky: the player with the
+		# lowest id (the host, if here) keeps them, the others follow.
+		if from_id < multiplayer.get_unique_id():
+			_follow_sea(float(args[0]), Vector3(float(args[1]), 0.0, float(args[2])), [args[3], args[4]])
+
+
+## Every couple of seconds, and at once when someone new shows up here:
+## tell the others how the sea stands here.
+func _share_sea(delta: float) -> void:
+	if not Net.is_online():
+		return
+	_share_t -= delta
+	var n := Net.puppets().size()
+	if n > _known_players:
+		_share_t = 0.0
+	_known_players = n
+	if _share_t > 0.0:
+		return
+	_share_t = SHARE_EVERY
+	var st: Array = weather.state()
+	Net.send_event("sea", [_time, _boat_at.x, _boat_at.z, st[0], st[1]])
+
+
+func _follow_sea(time: float, at: Vector3, storm_state: Array) -> void:
+	# The wave clock (computer clocks differ a little): jump if far off,
+	# otherwise ease over so the waves don't hitch.
+	var dt := time - _time
+	if absf(dt) > 1.0:
+		_time = time
+	else:
+		_time += dt * 0.3
+	# The boat: if it is far off, move it there at once and take along
+	# whoever stands in it; small differences are evened out slowly.
+	var off := at - _boat_at
+	if off.length() > 2.0:
+		var on_board := Vector2(player.global_position.x - boat.global_position.x,
+			player.global_position.z - boat.global_position.z).length() < Boat.LENGTH * 0.7
+		_boat_at = at
+		_float(0.0)
+		if on_board:
+			player.global_position += off
+			player.reset_physics_interpolation()
+	else:
+		_boat_at += off * 0.5
+	weather.apply_state(storm_state)
 
 
 func _physics_process(delta: float) -> void:
@@ -90,6 +165,7 @@ func _physics_process(delta: float) -> void:
 	_yaw = lerp_angle(_yaw, _beam_on() + sway, 1.0 - exp(-delta * 0.3))
 	_float(delta)
 	_spray_check(delta, s)
+	_share_sea(delta)
 	# Overboard: back on the boat.
 	var p := player.global_position
 	if p.y < Waves.height(p.x, p.z, _time, s) - 2.5:
@@ -103,6 +179,18 @@ func _process(delta: float) -> void:
 	life.storm = s
 	life.update(delta, _time, sun.global_basis.z)
 	sea.material.set_shader_parameter("boat_inv", Projection(boat.global_transform.affine_inverse()))
+	var sh: Array = leviathan.shade()
+	sea.material.set_shader_parameter("shade_a", sh[0])
+	sea.material.set_shader_parameter("shade_b", sh[1])
+	# The groan swells as it comes close under the boat.
+	var near := 0.0
+	if leviathan.active:
+		var d := Vector2(leviathan.global_position.x - boat.global_position.x,
+			leviathan.global_position.z - boat.global_position.z).length()
+		near = (1.0 - smoothstep(10.0, 90.0, d)) * leviathan.presence()
+	weather.audio.groan = near
+	# The school flees deep while it passes.
+	life.fright = near
 	# Pennant: streams downwind (in the boat's own frame), flaps harder in a gale.
 	var w := boat.global_basis.inverse() * Waves.wind_dir()
 	boat.pennant.rotation.y = atan2(-w.z, w.x)
@@ -220,10 +308,12 @@ func _place_player(fresh := true) -> void:
 	player.body.rotation.y = _yaw
 
 
-## Joined on top of another player: step a little toward the bow.
-func make_room(other: Vector3) -> void:
-	var fwd := -boat.global_basis.z
-	fwd.y = 0.0
-	player.global_position = other + fwd.normalized() * 1.0 + Vector3.UP * 0.1
+## Joined on top of another player: step a little toward the bow, on our own
+## boat. (Their position is from their boat, which may not yet be where ours
+## is; the shared sea brings both boats together, and us along.)
+func make_room(_other: Vector3) -> void:
+	var local := Vector3(0.0, Boat.FLOOR_Y + 0.1, Boat.z_at(DOOR_T) - SPAWN_AHEAD - 1.0)
+	player.global_position = boat.point(local)
 	player.velocity = Vector3.ZERO
 	player.reset_physics_interpolation()
+	_share_t = 0.0 # and say at once how the sea stands here

@@ -35,14 +35,22 @@ func summon() -> void:
 	fwd.y = 0.0
 	fwd = fwd.normalized() if fwd.length() > 0.01 else Vector3.FORWARD
 	var at := _ground(p.global_position + fwd * distance, p)
+	# Where there is little room (a boat), the parent may choose the spot.
+	if get_parent().has_method("home_door_spot"):
+		at = get_parent().home_door_spot(at, p.global_position)
+		fwd = at - p.global_position
+		fwd.y = 0.0
+		fwd = fwd.normalized() if fwd.length() > 0.01 else Vector3.FORWARD
 
 	_door = Portal.new()
 	_door.target = target
 	_door.glow = glow
 	_door.locked = true
-	_door.rotation.y = atan2(-fwd.x, -fwd.z) # its front (+Z) faces you
-	_door.position = at - Vector3.UP * 0.08
+	# Door and key join the HomeKey's parent: put the HomeKey on something
+	# that moves (a boat) and the door rides along with it.
 	get_parent().add_child(_door)
+	_door.global_transform = Transform3D(Basis(Vector3.UP, atan2(-fwd.x, -fwd.z)), # its front (+Z) faces you
+		at - Vector3.UP * 0.08)
 	_door.rise(1.6)
 	_door.vanish_after(linger)
 
@@ -52,7 +60,7 @@ func summon() -> void:
 	var eye := cam.global_position if cam else p.global_position + Vector3.UP * 1.6
 	var right := fwd.cross(Vector3.UP)
 	key.global_position = eye + fwd * 0.7 + right * 0.18 - Vector3.UP * 0.12
-	key.rotation.y = atan2(-fwd.x, -fwd.z) # bit points away from you
+	key.global_rotation = Vector3(0.0, atan2(-fwd.x, -fwd.z), 0.0) # bit points away from you
 	key.scale = Vector3.ONE * 0.01
 	var light: OmniLight3D = key.get_node("Light")
 	var tw := key.create_tween()
@@ -73,7 +81,7 @@ func summon() -> void:
 		var s := smoothstep(0.0, 1.0, t)
 		hole = _door.keyhole() + _door.global_basis.z * 0.16
 		key.global_position = from.lerp(hole, s) + Vector3.UP * sin(s * PI) * 0.35
-		key.rotation.y = lerp_angle(key.rotation.y, _door.rotation.y, s) # shaft into the door
+		key.global_rotation = Vector3(0.0, lerp_angle(key.global_rotation.y, _door.global_rotation.y, s), 0.0) # shaft into the door
 		await get_tree().process_frame
 	# Turn it, click, the door is open.
 	tw = key.create_tween()

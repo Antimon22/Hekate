@@ -9,6 +9,8 @@ const RATE := 22050.0
 var wind := 0.25
 var sea := 0.3
 var rain := 0.0
+var groan := 0.0 ## 0..1: the giant passing below
+var _groan_ph := 0.0
 var _pb: AudioStreamGeneratorPlayback
 var _t := 0.0
 var _gust := 0.5
@@ -92,6 +94,13 @@ func _process(_delta: float) -> void:
 			s += _brown * 9.0 * th[1] * env * roll
 			if th[1] > 0.75 and age < 0.25:
 				s += white * 0.6 * th[1] * exp(-age / 0.05)
+		# Something huge below: a deep, slowly bending moan under a rumble.
+		if groan > 0.001:
+			var hz := 38.0 + 9.0 * sin(_t * 0.23) + 5.0 * sin(_t * 0.61)
+			_groan_ph += TAU * hz * dt
+			var tone := sin(_groan_ph) + 0.45 * sin(_groan_ph * 2.01) + 0.2 * sin(_groan_ph * 3.03)
+			var swell2 := 0.55 + 0.45 * sin(_t * 0.4)
+			s += (tone * 0.32 + _brown * 4.0) * groan * swell2
 		buf[i] = Vector2(s, s) * 0.8
 	_pb.push_buffer(buf)
 	_thunder = _thunder.filter(func(th: Array) -> bool: return th[2] * dt < 9.0)

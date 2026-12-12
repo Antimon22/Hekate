@@ -58,6 +58,21 @@ func _run() -> void:
 	rig.set_view(rig.Mode.THIRD, world.boat.global_rotation.y - PI * 0.3, -1.0)
 	await _wait(1.2)
 	await _shot("c8_down_third")
+	# Something huge passes below.
+	world._leviathan_pass(world._beam_on() + 0.3, 0.0)
+	world.leviathan.progress = 0.36
+	await _wait(1.5)
+	await _shot("l1_coming")
+	world.leviathan.progress = 0.47
+	rig.set_view(rig.Mode.FIRST, world.boat.global_rotation.y - PI * 0.5, -0.9)
+	await _wait(0.8)
+	await _shot("l2_under_side")
+	rig.set_view(rig.Mode.THIRD, world.boat.global_rotation.y - PI * 0.3, -1.0)
+	await _wait(1.0)
+	await _shot("l3_under_third")
+	print("[highsea] leviathan groan ", world.weather.audio.groan, " fright ", world.life.fright)
+	world.leviathan.progress = 0.995
+	await _wait(0.5)
 	world.toggle_storm()
 	await _wait(8.0)
 	await _shot("s1_building")

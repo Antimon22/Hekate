@@ -43,7 +43,7 @@ same time, so a world must never break or depend on another one.
 | `worlds/lobby/` | the start: stone island with the doors to all worlds | — |
 | `worlds/shadow/` | moonlit meadow: grass, wind, crows, beetles, meteor, fireflies, lake | — |
 | `worlds/monster/` | "City of Life": the bound god on a crumbled mountain; reached through the password door in the lobby (right of the start) | — |
-| `worlds/highsea/` | open sea and a drifting clinker rowboat: Gerstner waves (`waves.gd`, shared by shader and boat), wind, F1 = storm (rain, lightning, synthesized sound); left door in the lobby | — |
+| `worlds/highsea/` | open sea and a drifting clinker rowboat: Gerstner waves (`waves.gd`, shared by shader and boat), wind, see-through water (refraction, absorption, shafts, fish), F1 = storm (rain, lightning, synthesized sound), F2 = a giant passes below; co-op shares one sea (wave clock, boat, storm; lowest peer id leads); left door in the lobby | — |
 | `shared/` | building blocks for any world: `shared/portal/` (the door, `Portal`), `shared/house_door/` (door in the style of the city houses, optional password, `HouseDoor`), `shared/sky/` (night sky shader) | all worlds |
 | `player/` | the player (camera, animation, profiles' models, hands) | all worlds |
 | `art/` | assets several worlds use: characters, animations, crow, hands, orc | all worlds |
@@ -81,6 +81,9 @@ Doors can come and go: `rise()`, `sink()`, `vanish_after(seconds)`; `locked` +
 `HomeKey.new()` as a child; then **K** makes a glowing key appear, a locked
 door to the lobby rises a few steps ahead, the key flies into its lock and
 turns, the door opens. Every world except the lobby should add one.
+Door and key join the HomeKey's parent, so a HomeKey put on something that
+moves (Highsea's boat) gets a door that rides along; if that parent has
+`home_door_spot(wanted, player_pos) -> Vector3`, it picks where the door stands.
 
 ## Working conventions
 
