@@ -8,6 +8,7 @@ extends Node
 ##
 ## N opens the menu (NetMenu). For testing from the command line (after `--`):
 ##   --name=<name>          the name above your head (this run only)
+##   --fakeversion=<x>      pretend to run another version (tests the mismatch warning)
 ##   --host[=port]          host right away
 ##   --join=<addr>[:port]   join right away
 ##   --netwalk              the local player keeps walking forward (and jumps)
@@ -41,9 +42,29 @@ var _args := {}
 const NAME_MAX := 20
 var player_name := "Player"
 var _names := {} # peer id -> name
+## Diagnosis (shown under the status): when each player's position last
+## arrived, and which players run a different version of the game.
+var _last_state := {} # peer id -> Time.get_ticks_msec()
+var _state_count := {} # peer id -> states received
+var _mismatch := {} # peer id -> true
+var _version_ok := {} # peer id -> true once their fingerprint matched
+var _fingerprint := ""
+
+
+## Fingerprint of the network code: two games can only understand each
+## other's messages (RPCs) if this file is the same in both. Line endings
+## are ignored (git may check it out with CRLF on one PC and LF on another).
+func fingerprint() -> String:
+	if _args.has("fakeversion"): # test: pretend to be another version
+		return _args["fakeversion"]
+	if _fingerprint.is_empty():
+		var src := FileAccess.get_file_as_string("res://autoload/net.gd").replace("\r", "")
+		_fingerprint = src.md5_text().left(8) if not src.is_empty() else "unknown"
+	return _fingerprint
 
 
 func _ready() -> void:
+	(multiplayer as SceneMultiplayer).peer_packet.connect(_on_packet)
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	multiplayer.connected_to_server.connect(_on_connected)
@@ -135,6 +156,8 @@ func leave() -> void:
 	for id in _puppets.keys():
 		_drop_puppet(id)
 		peer_left.emit(id)
+	for d in [_names, _last_state, _state_count, _mismatch, _version_ok]:
+		d.clear()
 	_set_status("Offline")
 
 
@@ -199,6 +222,9 @@ func _wind(state: Array) -> void:
 ## by the next one. Clients' calls reach the other clients through the host.
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func _state(pos: Vector3, yaw: float, vel: Vector3, flags: int) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	_last_state[sender] = Time.get_ticks_msec()
+	_state_count[sender] = int(_state_count.get(sender, 0)) + 1
 	var fresh := not is_instance_valid(_puppets.get(multiplayer.get_remote_sender_id()))
 	var pup := _puppet(multiplayer.get_remote_sender_id())
 	if pup:
@@ -254,15 +280,69 @@ func _drop_puppet(id: int) -> void:
 
 
 func _on_peer_connected(id: int) -> void:
+	# Raw bytes, not an RPC: this must get through even when the RPCs of two
+	# different versions do not line up.
+	(multiplayer as SceneMultiplayer).send_bytes(("HEKATE " + fingerprint()).to_utf8_buffer(), id)
 	_hello.rpc_id(id, player_name)
 	if _hosting:
 		_wind.rpc_id(id, FX.wind_state())
 	_update_status()
 
 
+func _on_packet(id: int, bytes: PackedByteArray) -> void:
+	var msg := bytes.get_string_from_utf8()
+	if not msg.begins_with("HEKATE "):
+		return
+	var theirs := msg.trim_prefix("HEKATE ")
+	if theirs == fingerprint():
+		_version_ok[id] = true
+		_mismatch.erase(id)
+	else:
+		_mismatch[id] = true
+		push_warning("[net] peer %d runs a different version (%s, this game %s)" % [id, theirs, fingerprint()])
+		_set_status("Different game versions! Both: git pull, then restart the game")
+
+
+## One line per other player for the status corner: is their data arriving?
+func peer_report() -> String:
+	if not is_online():
+		return ""
+	var lines := PackedStringArray()
+	var me := FX.player as Node3D
+	for id in multiplayer.get_peers():
+		var who := name_of(id) if _names.has(id) else "Player %d" % id
+		var line := who + ": "
+		if _mismatch.has(id):
+			line += "DIFFERENT VERSION - both git pull and restart"
+		elif not _last_state.has(id):
+			line += "connected, but no position received yet"
+		else:
+			var age := (Time.get_ticks_msec() - int(_last_state[id])) / 1000.0
+			var pup := get_puppet(id)
+			if age > 2.0:
+				line += "no position for %.0f s" % age
+			elif pup == null:
+				line += "positions arrive, but no character made"
+			elif pup.find_children("*", "MeshInstance3D", true, false).is_empty():
+				line += "character model missing on this PC (reimport)"
+			elif not pup.visible:
+				line += "flying as a bird"
+			else:
+				var d := me.global_position.distance_to(pup.global_position) if is_instance_valid(me) else 0.0
+				line += "%d m away, OK" % roundi(d)
+			if not _version_ok.has(id) and not _mismatch.has(id):
+				line += " (version not confirmed)"
+		lines.append(line)
+	return "\n".join(lines)
+
+
 func _on_peer_disconnected(id: int) -> void:
 	_drop_puppet(id)
 	_names.erase(id)
+	_last_state.erase(id)
+	_state_count.erase(id)
+	_mismatch.erase(id)
+	_version_ok.erase(id)
 	peer_left.emit(id)
 	_update_status()
 

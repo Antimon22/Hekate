@@ -152,3 +152,17 @@ func _on_status(text: String) -> void:
 	_status.text = text
 	_leave.disabled = text == "Offline"
 	_hud.text = "" if text == "Offline" else text
+
+
+## Status corner while online: the status plus one diagnosis line per
+## other player (is their position arriving, same version, ...).
+var _report_t := 0.0
+func _process(delta: float) -> void:
+	if not Net.is_online():
+		return
+	var report := Net.peer_report()
+	_hud.text = Net.status if report.is_empty() else "%s\n%s" % [Net.status, report]
+	_report_t += delta
+	if _report_t > 5.0: # also into the log (Godot's Output panel)
+		_report_t = 0.0
+		print("[net] version %s | %s" % [Net.fingerprint(), report.replace("\n", " | ")])
