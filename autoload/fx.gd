@@ -112,6 +112,21 @@ func _process(delta: float) -> void:
 		_gp("fx_moon_color", moon_light.light_color * moon_light.light_energy)
 
 
+## Co-op: everything the wind follows, so a joining game can blow the same
+## gusts as the host (Net sends it on connect).
+func wind_state() -> Array:
+	return [_wind_curve.seed, _time, _wind_scroll, _wind_phase, _wind_wave, wind_boost]
+
+
+func set_wind_state(s: Array) -> void:
+	_wind_curve.seed = int(s[0])
+	_time = float(s[1])
+	_wind_scroll = s[2]
+	_wind_phase = float(s[3])
+	_wind_wave = s[4]
+	wind_boost = float(s[5])
+
+
 ## Direction from the world toward the moon.
 func moon_dir() -> Vector3:
 	if is_instance_valid(moon_light):

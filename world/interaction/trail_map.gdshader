@@ -13,6 +13,10 @@ uniform float recover_seconds = 25.0; // fully trampled -> upright again
 // Continuous stamp (the player's feet): xy uv, z radius (uv), w amount per second.
 uniform vec4 stamp;
 uniform vec2 stamp_dir; // movement direction (world x/z), zero when standing
+// The other players (co-op), same layout; unused slots have w = 0.
+const int MAX_OTHERS = 4;
+uniform vec4 others[MAX_OTHERS];
+uniform vec2 other_dirs[MAX_OTHERS];
 // One-shot ring (jump landing): xy uv, z radius (uv), w amount added once.
 uniform vec4 ring;
 
@@ -39,6 +43,9 @@ void fragment() {
 	vec2 dir = o.rg * 2.0 - 1.0;
 	float amt = max(o.b - dt / recover_seconds, 0.0);
 	apply(dir, amt, UV, stamp, stamp_dir, dt);
+	for (int i = 0; i < MAX_OTHERS; i++) {
+		apply(dir, amt, UV, others[i], other_dirs[i], dt);
+	}
 	apply(dir, amt, UV, ring, vec2(0.0), 1.0);
 	COLOR = vec4(dir * 0.5 + 0.5, amt, 1.0);
 }

@@ -12,8 +12,11 @@ extends Node
 ##   --netwalk              the local player keeps walking forward (and jumps)
 ##   --nettest=<seconds>    print the puppets' positions every second, then quit
 ##   --netshot=<dir>        with --nettest: screenshot every second while a puppet is there
+##   --netevents            with --nettest: fire F2, F1, F4 and bird mode once each
 
 signal status_changed(text: String)
+## A player left (their puppet is gone): the world drops anything of theirs.
+signal peer_left(id: int)
 
 const DEFAULT_PORT := 7777
 const MAX_PEERS := 4
@@ -25,6 +28,9 @@ var status := "Offline"
 ## A text field has keyboard focus: the player ignores its movement keys.
 var typing := false
 var last_address := ""
+## Set by the world while this player flies as a bird (BirdCam): its
+## position goes out too, so the others see a flock of crows there.
+var local_bird: Node3D
 
 var _peer: ENetMultiplayerPeer
 var _puppets := {} # peer id -> Player
@@ -117,6 +123,7 @@ func leave() -> void:
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	for id in _puppets.keys():
 		_drop_puppet(id)
+		peer_left.emit(id)
 	_set_status("Offline")
 
 
@@ -130,15 +137,67 @@ func _physics_process(delta: float) -> void:
 	var p := FX.player as Player
 	if is_instance_valid(p) and not p.is_remote:
 		_state.rpc(p.global_position, p.body.rotation.y, p.velocity, p.net_flags())
+	if is_instance_valid(local_bird):
+		_bird_state.rpc(local_bird.global_position, local_bird.get("velocity"))
+
+
+## The other players' puppets.
+func puppets() -> Array[Player]:
+	var out: Array[Player] = []
+	for id in _puppets:
+		if is_instance_valid(_puppets[id]):
+			out.append(_puppets[id])
+	return out
+
+
+func get_puppet(id: int) -> Player:
+	var pup: Player = _puppets.get(id)
+	return pup if is_instance_valid(pup) else null
+
+
+## Something happened in this game that the others should see too (a meteor,
+## beetles, a crow, turning into a bird). The world calls it after doing the
+## thing itself; the other worlds get net_event(name, sender id, args).
+func send_event(event: String, args: Array = []) -> void:
+	if is_online():
+		_event.rpc(event, args)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _event(event: String, args: Array) -> void:
+	print("[net] event %s from %d" % [event, multiplayer.get_remote_sender_id()])
+	var scene := get_tree().current_scene
+	if scene and scene.has_method("net_event"):
+		scene.net_event(event, multiplayer.get_remote_sender_id(), args)
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func _bird_state(pos: Vector3, vel: Vector3) -> void:
+	var scene := get_tree().current_scene
+	if scene and scene.has_method("net_bird"):
+		scene.net_bird(multiplayer.get_remote_sender_id(), pos, vel)
+
+
+## Host -> a new player: the wind as it blows here (FX.wind_state).
+@rpc("authority", "call_remote", "reliable")
+func _wind(state: Array) -> void:
+	FX.set_wind_state(state)
 
 
 ## One player's state; sent unreliably, so a lost packet is simply replaced
 ## by the next one. Clients' calls reach the other clients through the host.
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func _state(pos: Vector3, yaw: float, vel: Vector3, flags: int) -> void:
+	var fresh := not is_instance_valid(_puppets.get(multiplayer.get_remote_sender_id()))
 	var pup := _puppet(multiplayer.get_remote_sender_id())
 	if pup:
 		pup.apply_remote(pos, yaw, vel, flags)
+		var me := FX.player as Player
+		var scene := get_tree().current_scene
+		# Both start on the same spot: the one who joins steps aside, out of the other one's face.
+		if fresh and not _hosting and is_instance_valid(me) and scene and scene.has_method("make_room") \
+				and Vector2(me.global_position.x - pos.x, me.global_position.z - pos.z).length() < 1.5:
+			scene.make_room(pos)
 
 
 func _puppet(id: int) -> Player:
@@ -164,12 +223,15 @@ func _drop_puppet(id: int) -> void:
 	_puppets.erase(id)
 
 
-func _on_peer_connected(_id: int) -> void:
+func _on_peer_connected(id: int) -> void:
+	if _hosting:
+		_wind.rpc_id(id, FX.wind_state())
 	_update_status()
 
 
 func _on_peer_disconnected(id: int) -> void:
 	_drop_puppet(id)
+	peer_left.emit(id)
 	_update_status()
 
 
@@ -238,7 +300,23 @@ func _run_test(seconds: float) -> void:
 			if is_instance_valid(pup):
 				line += " | peer %d at %s vel=%.1f %s" % [id, pup.global_position.snapped(Vector3.ONE * 0.01),
 					Vector2(pup.velocity.x, pup.velocity.z).length(), flags_text(pup.net_flags())]
+		var scene := get_tree().current_scene
+		line += " | wind %.3f" % FX.wind_strength
+		var rbs: Dictionary = scene.get("_remote_birds") if scene else {}
+		for id in rbs:
+			var rb: Dictionary = rbs[id]
+			var flying: int = rb.crows.filter(func(c: Crow) -> bool: return is_instance_valid(c)).size()
+			line += " | bird of %d at %s, %d crows" % [id, (rb.proxy as Node3D).global_position.snapped(Vector3.ONE * 0.1), flying]
 		print(line)
+		# --netevents: this game fires each co-op event once, a second apart.
+		if _args.has("netevents") and scene and is_online():
+			match int(t):
+				3: scene.spawn_beetles()
+				4: scene.launch_meteor()
+				5: scene.spawn_crow()
+				6: scene.toggle_bird()
+				7: Input.action_press("move_forward") # fly on a bit
+				11: scene.toggle_bird()
 		if _args.has("netshot") and not _puppets.is_empty():
 			var img := get_viewport().get_texture().get_image()
 			img.save_png("%s/net_%02d.png" % [_args["netshot"], int(t)])

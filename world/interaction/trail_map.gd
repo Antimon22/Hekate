@@ -27,6 +27,8 @@ var _origin_prev := Vector2.ZERO
 var _ring := Vector4.ZERO
 var _started := false
 var _hooked: Player
+var _hooked_others := {} # instance id -> puppet whose landings we listen to
+const MAX_OTHERS := 4 ## must match trail_map.gdshader
 
 
 func _ready() -> void:
@@ -94,15 +96,28 @@ func _process(delta: float) -> void:
 	mat.set_shader_parameter("dt", delta)
 
 	# Footprints: only while on the ground.
-	var hv := Vector2(p.velocity.x, p.velocity.z)
-	var speed := hv.length()
-	var radius := crouch_radius if p.is_crouching else (sprint_radius if p.is_sprinting else walk_radius)
-	var rate := 0.0
-	if p.is_on_floor():
-		rate = flatten_rate * clampf(speed / 3.0, 0.0, 1.0) if speed > 0.3 else stand_rate
-	mat.set_shader_parameter("stamp", Vector4(
-		(pxz.x - _origin.x) / size_m + 0.5, (pxz.y - _origin.y) / size_m + 0.5, radius / size_m, rate))
-	mat.set_shader_parameter("stamp_dir", hv / maxf(speed, 0.001) if speed > 0.3 else Vector2.ZERO)
+	var own := _stamp(p, pxz)
+	mat.set_shader_parameter("stamp", own[0])
+	mat.set_shader_parameter("stamp_dir", own[1])
+	# The other players in co-op (their puppets), up to MAX_OTHERS.
+	var others: Array[Vector4] = []
+	var other_dirs: Array[Vector2] = []
+	for pup in Net.puppets():
+		if others.size() == MAX_OTHERS:
+			break
+		if not pup.visible: # flying as a bird: no feet in the grass
+			continue
+		if pup != _hooked_others.get(pup.get_instance_id()):
+			_hooked_others[pup.get_instance_id()] = pup
+			pup.landed.connect(_on_landed.bind(pup))
+		var s := _stamp(pup, Vector2(pup.global_position.x, pup.global_position.z))
+		others.append(s[0])
+		other_dirs.append(s[1])
+	while others.size() < MAX_OTHERS:
+		others.append(Vector4.ZERO)
+		other_dirs.append(Vector2.ZERO)
+	mat.set_shader_parameter("others", others)
+	mat.set_shader_parameter("other_dirs", other_dirs)
 	if _ring.w > 0.0:
 		mat.set_shader_parameter("ring", Vector4(
 			(_ring.x - _origin.x) / size_m + 0.5, (_ring.y - _origin.y) / size_m + 0.5, _ring.z / size_m, _ring.w))
@@ -112,6 +127,18 @@ func _process(delta: float) -> void:
 
 	RenderingServer.global_shader_parameter_set("fx_interact_origin", _origin)
 	_origin_prev = _origin
+
+
+## A player's footprint for this frame: [stamp (uv xy, radius, rate), lie direction].
+func _stamp(p: Player, pxz: Vector2) -> Array:
+	var hv := Vector2(p.velocity.x, p.velocity.z)
+	var speed := hv.length()
+	var radius := crouch_radius if p.is_crouching else (sprint_radius if p.is_sprinting else walk_radius)
+	var rate := 0.0
+	if p.grounded():
+		rate = flatten_rate * clampf(speed / 3.0, 0.0, 1.0) if speed > 0.3 else stand_rate
+	return [Vector4((pxz.x - _origin.x) / size_m + 0.5, (pxz.y - _origin.y) / size_m + 0.5, radius / size_m, rate),
+		hv / maxf(speed, 0.001) if speed > 0.3 else Vector2.ZERO]
 
 
 func _on_landed(impact_speed: float, p: Player) -> void:
