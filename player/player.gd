@@ -62,6 +62,46 @@ func _ready() -> void:
 		collision_layer = 0 # nothing here should mistake it for the local player
 	else:
 		set_process(false)
+		apply_profile(Profiles.current)
+		Profiles.changed.connect(func(_p) -> void: apply_profile(Profiles.current))
+
+
+## Which profile (Profiles.list) this player is: its body, eye height,
+## movement. Profiles with their own model get it next to the mannequin,
+## which stays (hidden) and drives the new model through a Retarget.
+var profile_index := 0
+
+func apply_profile(i: int) -> void:
+	var p := Profiles.get_profile(i)
+	profile_index = Profiles.list.find(p)
+	var mannequin := body.get_node("Model") as Node3D
+	for old in [body.get_node_or_null("AltModel"), get_node_or_null("Retarget")]:
+		if old:
+			old.get_parent().remove_child(old)
+			old.queue_free()
+	var alt: Node3D = null
+	if p.model:
+		alt = p.model.instantiate() as Node3D
+		alt.name = "AltModel"
+		alt.transform = mannequin.transform # same facing as the mannequin
+		body.add_child(alt)
+		var r := Retarget.new()
+		r.name = "Retarget"
+		add_child(r)
+		r.setup(mannequin.find_children("*", "Skeleton3D", true, false)[0],
+			alt.find_children("*", "Skeleton3D", true, false)[0], p.bone_map, p.scale_ratio)
+	for gi: GeometryInstance3D in mannequin.find_children("*", "GeometryInstance3D", true, false):
+		gi.visible = alt == null # the eyes too
+	walk_speed = p.walk_speed
+	sprint_speed = p.sprint_speed
+	jump_height = p.jump_height
+	if rig:
+		rig.first_height = p.eye_height
+		rig.third_height = p.third_height
+		rig.reapply_mode()
+		var hands := rig.get_node_or_null("Pitch/SpringArm/Camera/Hands")
+		if hands:
+			hands.set("enabled", p.shadow_hands)
 
 
 ## On the ground: a puppet takes it from the network, as it never moves itself.
@@ -72,7 +112,7 @@ func grounded() -> bool:
 ## What the other games need besides position and velocity (see Net._state).
 func net_flags() -> int:
 	return (1 if is_crouching else 0) | (2 if is_sprinting else 0) \
-		| (4 if grounded() else 0) | (8 if visible else 0)
+		| (4 if grounded() else 0) | (8 if visible else 0) | (profile_index << 4)
 
 
 ## Puppet: a new state from its player's game (about 20 a second).
@@ -91,6 +131,8 @@ func apply_remote(pos: Vector3, yaw: float, vel: Vector3, flags: int) -> void:
 	_remote_floor = floor_now
 	is_crouching = flags & 1 != 0
 	is_sprinting = flags & 2 != 0
+	if clampi((flags >> 4) & 15, 0, Profiles.list.size() - 1) != profile_index:
+		apply_profile((flags >> 4) & 15) # they switched profile: their new body
 	visible = flags & 8 != 0
 	_net_pos = pos
 	_net_vel = vel

@@ -66,5 +66,5 @@ func _process(delta: float) -> void:
 		var hv := Vector2(p.velocity.x, p.velocity.z).length()
 		lines.append("Pos %.1f, %.1f, %.1f   Speed %.1f m/s" % [p.global_position.x, p.global_position.y, p.global_position.z, hv])
 	lines.append("AA %s" % AA_MODES[aa_mode])
-	lines.append("[1] fly as a bird  [F3] look at hands  [F4] crow  [F5] hide  [V] camera  [F7] anti-aliasing  [N] multiplayer  [Esc] free mouse")
+	lines.append("[1] fly as a bird  [F3] look at hands  [F4] crow  [F5] hide  [V] camera  [F7] anti-aliasing  [N] multiplayer  [P] profile  [Esc] free mouse")
 	_label.text = "\n".join(lines)

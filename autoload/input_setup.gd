@@ -20,6 +20,7 @@ const KEYS := {
 	"crow": [KEY_F4],
 	"bird": [KEY_1],
 	"net_menu": [KEY_N],
+	"profile": [KEY_P],
 }
 
 const PAD_BUTTONS := {

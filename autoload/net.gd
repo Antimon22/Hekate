@@ -12,6 +12,7 @@ extends Node
 ##   --host[=port]          host right away
 ##   --join=<addr>[:port]   join right away
 ##   --netwalk              the local player keeps walking forward (and jumps)
+##   --netcross             stand 3 s, then walk sideways across the view (third person)
 ##   --nettest=<seconds>    print the puppets' positions every second, then quit
 ##   --netshot=<dir>        with --nettest: screenshot every second while a puppet is there
 ##   --netevents            with --nettest: fire F2, F1, F4 and bird mode once each
@@ -475,6 +476,10 @@ func _run_test(seconds: float) -> void:
 		if _args.has("netshot") and not _puppets.is_empty():
 			var img := get_viewport().get_texture().get_image()
 			img.save_png("%s/net_%02d.png" % [_args["netshot"], int(t)])
+		# --netcross: stand a few seconds, then walk sideways (third person) across the other's view.
+		if _args.has("netcross") and int(t) == 3 and is_instance_valid(me) and me.rig:
+			me.rig.set_view(CameraRig.Mode.THIRD, me.rig.yaw, me.rig.pitch)
+			Input.action_press("move_right")
 		if _args.has("netwalk") and int(t) % 3 == 0 and is_instance_valid(me):
 			Input.action_press("jump") # one jump every few seconds
 			await get_tree().create_timer(0.2).timeout

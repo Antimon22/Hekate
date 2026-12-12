@@ -88,6 +88,10 @@ func _ready() -> void:
 	player.rig.reset_view()
 	player.rig.yaw = _start_yaw()
 	Net.peer_left.connect(_drop_remote_bird)
+	# A profile without the crow form: back on foot first.
+	Profiles.changed.connect(func(p) -> void:
+		if _bird.active and not p.can_bird:
+			toggle_bird())
 
 
 
@@ -168,6 +172,9 @@ func _pour_beetles(at: Vector3, s: int) -> void:
 ## and wheel around you as you fly on as a bird (BirdCam). Again: back in
 ## the player (it reappears), and the crows scatter to the rocks or fly off.
 func toggle_bird() -> void:
+	if not _bird.active and not Profiles.profile().can_bird:
+		Profiles.show_toast("%s kann sich nicht verwandeln" % Profiles.profile().title)
+		return
 	Net.send_event("bird", [not _bird.active])
 	Net.local_bird = null if _bird.active else _bird
 	if _bird.active:

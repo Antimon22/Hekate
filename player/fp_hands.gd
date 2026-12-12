@@ -6,6 +6,8 @@ extends Node3D
 ## press again to lower them. Fingers are posed procedurally from the bone rests.
 
 @export var hands_scene: PackedScene = preload("res://art/hands/hands.glb")
+## Off for profiles without the shadow hands (F3 then does nothing).
+var enabled := true
 @export var lift_time := 0.8 ## seconds to raise / lower
 @export var turn_delay := 0.9 ## look at the backs this long before turning
 @export var turn_time := 1.8 ## seconds to turn the palms toward you
@@ -108,7 +110,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	_t += delta
 	var first := rig == null or rig.mode == CameraRig.Mode.FIRST
-	var want := inspecting and first
+	var want := inspecting and first and enabled
 	# The right hand trails the left a little: two hands never move as one.
 	_since_toggle += delta
 	for side in ["L", "R"]:

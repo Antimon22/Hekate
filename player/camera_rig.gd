@@ -86,6 +86,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		_apply_mode(false)
 
 
+## Profile changed (eye heights, body meshes): set the view up again.
+func reapply_mode() -> void:
+	_apply_mode(true)
+
+
 func _apply_mode(snap: bool) -> void:
 	var first := mode == Mode.FIRST
 	arm.spring_length = 0.0 if first else third_distance

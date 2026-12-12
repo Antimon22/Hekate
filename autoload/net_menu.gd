@@ -77,6 +77,13 @@ func _ready() -> void:
 	name_row.add_child(name_edit)
 	_name_edit = name_edit
 
+	var profile := Button.new()
+	var label := func() -> String: return "Profil: %s  (P: wechseln)" % Profiles.profile().title
+	profile.text = label.call()
+	profile.pressed.connect(func() -> void: Profiles.cycle())
+	Profiles.changed.connect(func(_p) -> void: profile.text = label.call())
+	box.add_child(profile)
+
 	var host := Button.new()
 	host.text = "Host a game"
 	host.pressed.connect(func() -> void: Net.host())
