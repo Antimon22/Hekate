@@ -1,0 +1,130 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://world/world.gd" id="1_world"]
+[ext_resource type="Environment" path="res://world/environment/night_env.tres" id="2_env"]
+[ext_resource type="Script" path="res://world/terrain/terrain.gd" id="3_terrain"]
+[ext_resource type="Shader" path="res://world/terrain/terrain.gdshader" id="4_tshader"]
+[ext_resource type="PackedScene" path="res://player/player.tscn" id="5_player"]
+[ext_resource type="Script" path="res://world/grass/grass_field.gd" id="6_grass"]
+[ext_resource type="Shader" path="res://world/grass/grass.gdshader" id="7_grass_shader"]
+[ext_resource type="Script" path="res://world/grass/plant_field.gd" id="8_plants"]
+[ext_resource type="Shader" path="res://world/grass/plants.gdshader" id="9_plants_shader"]
+
+[sub_resource type="ShaderMaterial" id="Mat_terrain"]
+shader = ExtResource("4_tshader")
+
+[node name="World" type="Node3D"]
+script = ExtResource("1_world")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = ExtResource("2_env")
+
+[node name="MoonLight" type="DirectionalLight3D" parent="."]
+light_color = Color(0.62, 0.72, 1, 1)
+light_energy = 1.3
+light_angular_distance = 0.6
+light_volumetric_fog_energy = 1.5
+shadow_enabled = true
+shadow_blur = 1.5
+directional_shadow_max_distance = 150.0
+
+[node name="Terrain" type="Node3D" parent="."]
+script = ExtResource("3_terrain")
+material = SubResource("Mat_terrain")
+
+[node name="Player" parent="." instance=ExtResource("5_player")]
+
+[node name="GrassField" type="Node3D" parent="." node_paths=PackedStringArray("terrain")]
+script = ExtResource("6_grass")
+terrain = NodePath("../Terrain")
+shader = ExtResource("7_grass_shader")
+
+[node name="Undergrowth" type="Node3D" parent="." node_paths=PackedStringArray("terrain")]
+script = ExtResource("6_grass")
+terrain = NodePath("../Terrain")
+shader = ExtResource("7_grass_shader")
+blade_height = 0.65
+profile = 1
+
+[node name="Rushes" type="Node3D" parent="." node_paths=PackedStringArray("terrain")]
+script = ExtResource("8_plants")
+terrain = NodePath("../Terrain")
+shader = ExtResource("9_plants_shader")
+
+[node name="Daisies" type="Node3D" parent="." node_paths=PackedStringArray("terrain")]
+script = ExtResource("8_plants")
+terrain = NodePath("../Terrain")
+shader = ExtResource("9_plants_shader")
+kind = 1
+plant_height = 0.95
+plant_spacing = 0.8
+fill = 0.85
+near_end = Vector2(12, 16)
+far_end = Vector2(45, 55)
+
+[node name="Yarrow" type="Node3D" parent="." node_paths=PackedStringArray("terrain")]
+script = ExtResource("8_plants")
+terrain = NodePath("../Terrain")
+shader = ExtResource("9_plants_shader")
+kind = 2
+plant_height = 1.05
+plant_spacing = 1.0
+fill = 0.7
+near_end = Vector2(12, 16)
+far_end = Vector2(55, 65)
+
+[node name="Harebells" type="Node3D" parent="." node_paths=PackedStringArray("terrain")]
+script = ExtResource("8_plants")
+terrain = NodePath("../Terrain")
+shader = ExtResource("9_plants_shader")
+kind = 3
+plant_height = 0.9
+plant_spacing = 0.8
+fill = 0.85
+near_end = Vector2(12, 16)
+far_end = Vector2(35, 45)
+
+[node name="Buttercups" type="Node3D" parent="." node_paths=PackedStringArray("terrain")]
+script = ExtResource("8_plants")
+terrain = NodePath("../Terrain")
+shader = ExtResource("9_plants_shader")
+kind = 4
+plant_height = 0.85
+plant_spacing = 0.8
+fill = 0.85
+near_end = Vector2(12, 16)
+far_end = Vector2(40, 50)
+
+[node name="PanicleGrass" type="Node3D" parent="." node_paths=PackedStringArray("terrain")]
+script = ExtResource("8_plants")
+terrain = NodePath("../Terrain")
+shader = ExtResource("9_plants_shader")
+kind = 5
+plant_height = 1.75
+plant_spacing = 0.6
+fill = 0.7
+near_end = Vector2(12, 16)
+far_end = Vector2(75, 90)
+
+[node name="Timothy" type="Node3D" parent="." node_paths=PackedStringArray("terrain")]
+script = ExtResource("8_plants")
+terrain = NodePath("../Terrain")
+shader = ExtResource("9_plants_shader")
+kind = 6
+plant_height = 1.7
+plant_spacing = 0.8
+fill = 0.5
+near_end = Vector2(12, 16)
+far_end = Vector2(60, 75)
+
+[node name="GroundCover" type="Node3D" parent="." node_paths=PackedStringArray("terrain")]
+script = ExtResource("8_plants")
+terrain = NodePath("../Terrain")
+shader = ExtResource("9_plants_shader")
+kind = 7
+plant_height = 0.15
+plant_spacing = 0.4
+fill = 1.0
+near_end = Vector2(14, 18)
+far_end = Vector2(18, 19)
+far_lod = false

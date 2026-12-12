@@ -1,0 +1,11 @@
+# Godot
+.godot/
+*.tmp
+
+# Blender backups and heavy source files (too big for GitHub)
+*.blend1
+*.blend@
+art/crow/source/
+
+# Generated test screenshots
+tools/shots/

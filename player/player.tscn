@@ -1,0 +1,60 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://player/player.gd" id="1_player"]
+[ext_resource type="Script" path="res://player/camera_rig.gd" id="2_rig"]
+[ext_resource type="PackedScene" path="res://art/animations/ual/UAL1_Standard.glb" id="3_model"]
+[ext_resource type="Script" path="res://player/character_animator.gd" id="4_anim"]
+[ext_resource type="Script" path="res://player/character_look.gd" id="5_look"]
+[ext_resource type="Shader" path="res://player/shadow_body.gdshader" id="6_body"]
+[ext_resource type="Script" path="res://player/fp_hands.gd" id="7_hands"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_body"]
+radius = 0.3
+height = 1.8
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_arm"]
+radius = 0.2
+
+[node name="Player" type="CharacterBody3D"]
+collision_layer = 2
+collision_mask = 1
+floor_max_angle = 0.8
+floor_snap_length = 0.4
+script = ExtResource("1_player")
+
+[node name="Collision" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CapsuleShape3D_body")
+
+[node name="Body" type="Node3D" parent="."]
+
+[node name="Model" parent="Body" instance=ExtResource("3_model")]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, 0)
+
+[node name="Look" type="Node" parent="Body"]
+script = ExtResource("5_look")
+body_shader = ExtResource("6_body")
+
+[node name="Animator" type="AnimationTree" parent="."]
+anim_player = NodePath("../Body/Model/AnimationPlayer")
+script = ExtResource("4_anim")
+
+[node name="CameraRig" type="Node3D" parent="."]
+script = ExtResource("2_rig")
+
+[node name="Pitch" type="Node3D" parent="CameraRig"]
+
+[node name="SpringArm" type="SpringArm3D" parent="CameraRig/Pitch"]
+collision_mask = 1
+shape = SubResource("SphereShape3D_arm")
+spring_length = 3.6
+margin = 0.1
+
+[node name="Camera" type="Camera3D" parent="CameraRig/Pitch/SpringArm"]
+current = true
+fov = 70.0
+near = 0.05
+far = 8000.0
+
+[node name="Hands" type="Node3D" parent="CameraRig/Pitch/SpringArm/Camera"]
+script = ExtResource("7_hands")
