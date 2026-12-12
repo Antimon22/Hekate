@@ -28,6 +28,8 @@ var _t := 0.0
 var _space: PhysicsDirectSpaceState3D
 var _pools: Array[Vector4] = [] ## xyz + radius, so they do not pile up
 var _rng := RandomNumberGenerator.new()
+var _mountain: Node
+var _hollows: Array = [] ## [centre, radius] of the lakes lying in the ground
 var wounds: Array = [] ## [position, outward] of the arm veins (for the pictures)
 var _drop_mesh: Mesh
 var stats := {"beds": 0, "chutes": 0, "falls": 0, "springs": 0, "pools": 0, "veins": 0, "guts": 0, "vessels": 0}
@@ -56,14 +58,17 @@ func _ready() -> void:
 	dm.rings = 3
 	var dmat := StandardMaterial3D.new()
 	dmat.albedo_color = Color(0.4, 0.0, 0.0)
-	dmat.roughness = 0.2
+	dmat.roughness = 0.45
+	dmat.metallic_specular = 0.12 # the bright morning sky turned the drops pink
+	dmat.disable_ambient_light = true
 	dmat.emission_enabled = true
-	dmat.emission = Color(0.1, 0.0, 0.0)
+	dmat.emission = Color(0.16, 0.0, 0.0)
 	dm.material = dmat
 	_drop_mesh = dm
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	_space = get_world_3d().direct_space_state
+	_mountain = get_parent().get_node("Mountain")
 	_falls.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_ripples = preload("res://worlds/monster/blood/ripples.gd").new()
 	_ripples.materials = [_flow_mat, _pool_mat] as Array[ShaderMaterial]
@@ -88,6 +93,10 @@ func _ready() -> void:
 	_chutes(chutes, beds)
 	_arm_veins(giant)
 	_strand_blood(giant)
+	# Bowls in the ground under the lakes, then the lakes into them.
+	_mountain.dig(_hollows)
+	for h: Array in _hollows:
+		_level_lake(h[0], h[1])
 	for pair: Array in [[_near, _flow_mat, true], [_far, _flow_mat, false], [_pool_near, _pool_mat, true], [_pool_far, _pool_mat, false]]:
 		for key: Vector3i in pair[0]:
 			_commit(pair[0][key], pair[1], (Vector3(key) + Vector3.ONE * 0.5) * CHUNK, pair[2])
@@ -445,6 +454,11 @@ func _lake(at: Vector3, radius: float) -> void:
 			return
 	_pools.append(Vector4(at.x, at.y, at.z, radius))
 	stats.pools += 1
+	# On the earth it lies in a bowl, level; on stone it is laid on the surface.
+	var under := _ray(at + Vector3.UP * 0.5, at + Vector3.DOWN * 0.8)
+	if not under.is_empty() and _mountain.is_ground(under.collider) and (under.normal as Vector3).y > 0.85:
+		_hollows.append([under.position, radius])
+		return
 	var lift := 0.05 + _rng.randf() * 0.03
 	for fine: bool in [true, false]:
 		var rings := maxi(int(radius / 0.22), 8) if fine else 5
@@ -474,6 +488,29 @@ func _lake(at: Vector3, radius: float) -> void:
 						st.set_uv(q[k][1])
 						st.set_uv2(Vector2(radius, 0.0))
 						st.add_vertex(q[k][0])
+
+
+## A level pool filling a bowl of the ground.
+func _level_lake(at: Vector3, radius: float) -> void:
+	var y: float = at.y - 0.24
+	for fine: bool in [true, false]:
+		var rings := maxi(int(radius / 0.22), 8) if fine else 4
+		var spokes := 56 if fine else 24
+		var st := _tool(_pool_near if fine else _pool_far, at)
+		for r in rings:
+			for s in spokes:
+				var q: Array = []
+				for c: Vector2i in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1)]:
+					var a := TAU * (s + c.x) / spokes
+					var uv := Vector2(cos(a), sin(a)) * float(r + c.y) / rings
+					var reach: float = radius * 1.05 * _mountain.wobble(a, at)
+					q.append([Vector3(at.x + uv.x * reach, y, at.z + uv.y * reach), uv])
+				for k: int in [0, 1, 2, 1, 3, 2]:
+					st.set_uv(q[k][1])
+					st.set_uv2(Vector2(radius, 1.0))
+					st.add_vertex(q[k][0])
+				if fine and r % 3 == 0 and r < rings * 2 / 3:
+					_wet_at(q[0][0])
 
 
 ## Blood welling up, again and again.

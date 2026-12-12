@@ -28,22 +28,28 @@ void fragment() {
 	// The rim frays: holes grow outward and drift, the blood is used up.
 	float keep = 1.0 - smoothstep(0.45, 1.0, r + (n - 0.5) * 0.7);
 	float hole = texture(noise, p * 0.3 + vec2(TIME * 0.025, TIME * 0.017)).r;
+	if (UV2.y > 0.5) { // lying in its bowl: a whole puddle, the earth makes the rim
+		keep = 1.0 - smoothstep(0.9, 1.05, r + (n - 0.5) * 0.2);
+		hole = 0.0;
+	}
 	float left = keep + 0.25 - hole;
 	if (keep <= 0.02 || left < 0.0) {
 		discard;
 	}
 	float fade = ripple_fade(wpos);
-	vec2 slope = ripple_slope(wpos.xz) * 0.45 * fade - normalize(UV + vec2(1e-4)) * ring * 0.14;
+	vec2 slope = ripple_slope(wpos.xz) * 0.9 * fade - normalize(UV + vec2(1e-4)) * ring * 0.14;
 	vec3 wn = normalize(vec3(-slope.x, 1.0, -slope.y));
 	NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
 	float thin = smoothstep(0.0, 0.14, left); // the edge of each patch: a dark, thin skin
 	vec3 col = mix(deep, bright, smoothstep(0.25, 0.85, m)) * mix(0.45, 1.0, thin);
 	float fres = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 4.0);
-	col *= 1.0 + clamp(ripple_h(wpos.xz) * fade * 2.5, -0.35, 0.8); // crests catch the light
+	col *= 1.0 + clamp(ripple_h(wpos.xz) * fade * 7.0, -0.55, 1.4); // crests catch the light
 	ALBEDO = col;
 	ROUGHNESS = mix(0.35, 0.06, thin);
 	SPECULAR = 0.25;
 	CLEARCOAT = 0.18 * thin;
 	CLEARCOAT_ROUGHNESS = 0.05;
-	EMISSION = col * 0.4 + vec3(0.05, 0.012, 0.01) * fres;
+	// The flanks of the waves catch the morning light.
+	float glint = clamp(dot(ripple_slope(wpos.xz), vec2(0.7, 0.6)) * fade * 0.9, 0.0, 1.0);
+	EMISSION = col * 0.4 + vec3(0.05, 0.012, 0.01) * fres + vec3(0.32, 0.07, 0.05) * glint;
 }

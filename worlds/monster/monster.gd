@@ -28,6 +28,10 @@ func _ready() -> void:
 	mountain.name = "Mountain"
 	add_child(mountain)
 	giant.strands.pushers = [player] as Array[Node3D]
+	var life := preload("res://worlds/monster/giant_life.gd").new()
+	life.name = "Life"
+	life.giant = giant
+	add_child.call_deferred(life) # after the models have their materials
 	ladders = preload("res://worlds/monster/ladders.gd").new()
 	ladders.name = "Ladders"
 	ladders.player = player

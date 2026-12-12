@@ -49,10 +49,10 @@ void fragment() {
 		float side = abs(UV.x * 2.0 - 1.0);
 		col *= 1.0 - 0.5 * smoothstep(0.7, 1.0, side); // thick dark rim along the stone
 		float fade = ripple_fade(wpos);
-		vec2 wave = ripple_slope(wpos.xz) * 0.45 * fade;
+		vec2 wave = ripple_slope(wpos.xz) * 0.9 * fade;
 		vec3 wn = normalize(vec3(-wave.x + g.x * 1.6, 1.0, -wave.y + g.y * 1.6));
 		NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
-		col += bright * clamp(ripple_h(wpos.xz) * fade, 0.0, 0.4) * 0.5;
+		col += bright * clamp(ripple_h(wpos.xz) * fade * 3.0, 0.0, 1.0) * 0.7;
 	}
 	// Seen flat it mirrors the sky, seen from above it is dark and deep.
 	float fres = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 4.0);

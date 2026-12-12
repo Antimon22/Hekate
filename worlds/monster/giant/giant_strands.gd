@@ -11,6 +11,9 @@ var texture: ImageTexture
 var _image: Image
 var _acc := 0.0
 var _origin: Node3D
+## Set by giant_life.gd: the chains on his body rise and fall with it.
+var breath := 0.0
+var _t := 0.0
 ## Nodes that push the strands aside (the player). Filled from the group "player" when empty.
 var pushers: Array[Node3D] = []
 
@@ -64,9 +67,12 @@ func _step() -> bool:
 	for b in bodies:
 		if b is Node3D:
 			balls.append(_origin.to_local((b as Node3D).global_position + Vector3.UP * 0.9))
+	_t += STEP
 	var dirty := false
 	for k in strands.size():
 		var s: Dictionary = strands[k]
+		if s["kind"] == "chain":
+			s["awake"] = 1.0 # they never quite come to rest
 		var box: AABB = s["box"]
 		for ball in balls:
 			if box.has_point(ball):
@@ -81,6 +87,19 @@ func _step() -> bool:
 		var n := cur.size()
 		var pin_end := kind == "chain"
 		var thick: float = s["r"]
+		# A chain hangs between the creature and a pillar: the end on him (the
+		# one nearer the middle) follows his breathing, the links swing a little.
+		var near_end := 0
+		var lift := 0.0
+		var sway := Vector3.ZERO
+		if kind == "chain":
+			if Vector2(rest[n - 1].x, rest[n - 1].z).length() < Vector2(rest[0].x, rest[0].z).length():
+				near_end = n - 1
+			lift = breath * 1.1
+			var across := (rest[n - 1] - rest[0]).cross(Vector3.UP).normalized()
+			sway = across * sin(_t * 0.55 + k * 1.9) * 1.6 + Vector3.UP * sin(_t * 0.9 + k) * 0.5
+			cur[near_end] = rest[near_end] + Vector3.UP * lift
+			prev[near_end] = cur[near_end]
 		for i in range(1, n):
 			if pin_end and i == n - 1:
 				continue
@@ -117,7 +136,9 @@ func _step() -> bool:
 					cur[i].y = maxf(cur[i].y, rest[i].y)
 					cur[i] = cur[i].lerp(rest[i], 0.004)
 				"chain":
-					cur[i] = cur[i].lerp(rest[i], 0.01)
+					var along := float(i) / (n - 1)
+					var toward := along if near_end == n - 1 else 1.0 - along
+					cur[i] = cur[i].lerp(rest[i] + Vector3.UP * lift * toward + sway * sin(PI * along), 0.04)
 					cur[i].y = maxf(cur[i].y, minf(rest[i].y, 1.0))
 				_:
 					cur[i].y = maxf(cur[i].y, minf(rest[i].y, 0.4))

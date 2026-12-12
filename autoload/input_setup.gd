@@ -14,6 +14,7 @@ const KEYS := {
 	"inspect_hands": [KEY_F3],
 	"toggle_debug": [KEY_F5],
 	"cycle_aa": [KEY_F7],
+	"upscale": [KEY_F9],
 	"toggle_fullscreen": [KEY_F11],
 	"meteor": [KEY_F1],
 	"beetles": [KEY_F2],

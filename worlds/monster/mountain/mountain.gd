@@ -10,13 +10,19 @@ const HALF := 480.0
 const TOP := -0.25
 const RIM := 18.0 ## flat ground kept round the footprint (m)
 const DEPTH := 190.0
-const ROCK_TEX := "res://worlds/monster/giant/model/stadt_tile_stein2_"
+const ASSETS := "res://worlds/monster/assets/"
+const FINE := 8 ## a cell with a hollow in it is cut into FINE x FINE
+const HOLLOW := 0.62 ## depth of the bowls under the blood
 
 var _side := int(HALF * 2.0 / CELL) + 1
 var _dist := PackedFloat32Array() ## metres to the footprint
 var _h := PackedFloat32Array()
 var _noise := FastNoiseLite.new()
 var _rng := RandomNumberGenerator.new()
+var _ground_mi: MeshInstance3D
+var _ground_body: StaticBody3D
+var _ground_mat: Material
+var _hollows: Array = [] ## [centre (y = level of the ground), radius]
 
 
 func _ready() -> void:
@@ -26,10 +32,26 @@ func _ready() -> void:
 	_rng.seed = 91
 	_distances()
 	_heights()
-	var mat := _rock_material()
-	_build_ground(mat)
-	_build_boulders(mat)
+	_ground_mat = _rock_material()
+	_build_ground()
+	_build_boulders()
 	_build_clouds()
+
+
+## Is this the body of the mountain's ground (blood asks, to dig there)?
+func is_ground(body: Object) -> bool:
+	return body == _ground_body
+
+
+## The outline of a bowl is not a circle: how far it reaches at this angle.
+func wobble(angle: float, at: Vector3) -> float:
+	return 1.0 + 0.17 * sin(angle * 3.0 + at.x) + 0.1 * sin(angle * 7.0 + at.z)
+
+
+## Press bowls into the ground where the blood collects, and rebuild it.
+func dig(hollows: Array) -> void:
+	_hollows = hollows
+	_build_ground()
 
 
 func _distances() -> void:
@@ -79,27 +101,60 @@ func _heights() -> void:
 				drop += _noise.get_noise_2d(x * 4.0, z * 4.0) * 9.0
 				h = TOP - clampf(drop, 0.5, DEPTH + _noise.get_noise_2d(x * 2.0, z * 2.0) * 30.0)
 			_h[i] = h
+	# The ground swells up under the back of the bound one, so he lies on it
+	# (raise.png: worked out from the underside of the body, 4 m per pixel).
+	var up: Image = (load("res://worlds/monster/mountain/raise.png") as Texture2D).get_image()
+	if up.is_compressed():
+		up.decompress()
+	var lifted := PackedFloat32Array()
+	lifted.resize(_side * _side)
+	for iz in _side:
+		for ix in _side:
+			var x := ix * CELL - HALF
+			var z := iz * CELL - HALF
+			var u := clampf((x + 400.0) / 4.0 - 0.5, 0.0, 198.9)
+			var v := clampf((z + 400.0) / 4.0 - 0.5, 0.0, 198.9)
+			var a := int(u)
+			var b := int(v)
+			var lift := lerpf(lerpf(up.get_pixel(a, b).r, up.get_pixel(a + 1, b).r, u - a),
+				lerpf(up.get_pixel(a, b + 1).r, up.get_pixel(a + 1, b + 1).r, u - a), v - b) * 255.0 / 8.0
+			lifted[iz * _side + ix] = lift
+	# Round it off: a few passes of averaging with the neighbours.
+	for pass_ in 7:
+		var soft := lifted.duplicate()
+		for iz in range(1, _side - 1):
+			for ix in range(1, _side - 1):
+				var i := iz * _side + ix
+				soft[i] = (lifted[i] * 2.0 + lifted[i - 1] + lifted[i + 1] + lifted[i - _side] + lifted[i + _side]) / 6.0
+		lifted = soft
+	for iz in _side:
+		for ix in _side:
+			var i := iz * _side + ix
+			if lifted[i] > 0.05 and _h[i] > -40.0:
+				# (where the cliff had already broken away, the swell fills it again)
+				_h[i] = maxf(_h[i], TOP) + lifted[i] * 1.08 + _noise.get_noise_2d(ix * 9.0, iz * 9.0) * minf(lifted[i], 1.0) * 0.45
 
 
-## Height of the mountain at world x/z.
+## Height of the mountain at world x/z (the two triangles of the cell).
 func get_height(x: float, z: float) -> float:
-	var ix := clampi(int(round((x + HALF) / CELL)), 0, _side - 1)
-	var iz := clampi(int(round((z + HALF) / CELL)), 0, _side - 1)
-	return _h[iz * _side + ix]
+	var gx := clampf((x + HALF) / CELL, 0.0, _side - 1.001)
+	var gz := clampf((z + HALF) / CELL, 0.0, _side - 1.001)
+	var ix := int(gx)
+	var iz := int(gz)
+	var fx := gx - ix
+	var fz := gz - iz
+	var i := iz * _side + ix
+	if fx + fz <= 1.0:
+		return _h[i] + (_h[i + 1] - _h[i]) * fx + (_h[i + _side] - _h[i]) * fz
+	return _h[i + _side + 1] + (_h[i + _side] - _h[i + _side + 1]) * (1.0 - fx) + (_h[i + 1] - _h[i + _side + 1]) * (1.0 - fz)
 
 
-func _rock_material() -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_texture = load(ROCK_TEX + "albedo.jpg")
-	m.albedo_color = Color(0.72, 0.64, 0.58)
-	m.vertex_color_use_as_albedo = true
-	m.normal_enabled = true
-	m.normal_texture = load(ROCK_TEX + "normal.jpg")
-	m.normal_scale = 1.4
-	m.roughness = 0.95
-	m.uv1_triplanar = true
-	m.uv1_world_triplanar = true
-	m.uv1_scale = Vector3.ONE / 14.0
+func _rock_material() -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = preload("res://worlds/monster/mountain/mountain.gdshader")
+	for part: String in ["ground", "cliff"]:
+		for map: String in ["albedo", "normal", "rough"]:
+			m.set_shader_parameter(part + "_" + map, load(ASSETS + part + "_" + map + ".jpg"))
 	return m
 
 
@@ -111,7 +166,32 @@ func _vertex(ix: int, iz: int) -> Vector3:
 	return p
 
 
-func _build_ground(mat: Material) -> void:
+## Where a point of the ground lies once the hollows are pressed in.
+func _pressed(p: Vector3) -> Vector3:
+	for h: Array in _hollows:
+		var at: Vector3 = h[0]
+		var r: float = h[1]
+		var off := Vector2(p.x - at.x, p.z - at.z)
+		var d := off.length() / wobble(off.angle(), at)
+		if d < r + 1.0:
+			var inside := 1.0 - smoothstep(r * 0.72, r + 0.15, d)
+			p.y = lerpf(p.y, at.y - HOLLOW, inside)
+			# A low lip of earth round the bowl.
+			p.y += 0.17 * maxf(0.0, 1.0 - absf(d - r - 0.45) / 0.5)
+	return p
+
+
+func _build_ground() -> void:
+	if _ground_mi:
+		_ground_mi.queue_free()
+		_ground_body.queue_free()
+	var fine := {}
+	for h: Array in _hollows:
+		var at: Vector3 = h[0]
+		var r: float = h[1] * 1.3 + 1.2
+		for iz in range(int((at.z - r + HALF) / CELL), int((at.z + r + HALF) / CELL) + 1):
+			for ix in range(int((at.x - r + HALF) / CELL), int((at.x + r + HALF) / CELL) + 1):
+				fine[Vector2i(ix, iz)] = true
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_smooth_group(-1) # faceted: broken rock
@@ -124,84 +204,107 @@ func _build_ground(mat: Material) -> void:
 			var d := _vertex(ix + 1, iz + 1)
 			if maxf(a.y, maxf(b.y, maxf(c.y, d.y))) < -DEPTH + 40.0:
 				continue # hidden under the cloud
-			for p: Vector3 in [a, b, c, b, d, c]:
-				var shade := clampf(1.0 + p.y / 220.0, 0.25, 1.0)
-				shade *= 0.85 + 0.15 * _noise.get_noise_2d(p.x * 2.0, p.z * 2.0 + p.y * 4.0)
+			var tris: Array = [a, b, c, b, d, c]
+			if fine.has(Vector2i(ix, iz)):
+				tris = []
+				for j in FINE:
+					for i in FINE:
+						var q: Array = []
+						for o: Vector2i in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1)]:
+							var u := float(i + o.x) / FINE
+							var v := float(j + o.y) / FINE
+							var p: Vector3 = a + (b - a) * u + (c - a) * v if u + v <= 1.0 else d + (c - d) * (1.0 - u) + (b - d) * (1.0 - v)
+							q.append(_pressed(p))
+						tris.append_array([q[0], q[1], q[2], q[1], q[3], q[2]])
+			for p: Vector3 in tris:
+				var shade := clampf(1.0 + minf(p.y, 0.0) / 220.0, 0.25, 1.0)
+				shade *= 0.88 + 0.12 * _noise.get_noise_2d(p.x * 2.0, p.z * 2.0 + p.y * 4.0)
 				st.set_color(Color(shade, shade, shade))
+				st.set_smooth_group(0 if p.y > TOP - 1.0 else -1)
 				st.add_vertex(p)
 				faces.append(p)
 	st.generate_normals()
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
-	mi.material_override = mat
-	add_child(mi)
-	var body := StaticBody3D.new()
+	_ground_mi = MeshInstance3D.new()
+	_ground_mi.mesh = st.commit()
+	_ground_mi.material_override = _ground_mat
+	add_child(_ground_mi)
+	_ground_body = StaticBody3D.new()
 	var cs := CollisionShape3D.new()
 	var shape := ConcavePolygonShape3D.new()
 	shape.set_faces(faces)
 	cs.shape = shape
-	body.add_child(cs)
-	add_child(body)
+	_ground_body.add_child(cs)
+	add_child(_ground_body)
 
 
-## A jagged boulder of radius about 1.
-func _boulder_mesh(seed_: int) -> ArrayMesh:
-	var sphere := SphereMesh.new()
-	sphere.radius = 1.0
-	sphere.height = 2.0
-	sphere.radial_segments = 9
-	sphere.rings = 5
-	var arrays := sphere.get_mesh_arrays()
-	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-	var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-	var n := FastNoiseLite.new()
-	n.seed = seed_
-	n.frequency = 0.9
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st.set_smooth_group(-1)
-	for i in idx:
-		var v := verts[i]
-		st.set_color(Color.WHITE)
-		st.add_vertex(v * (1.0 + n.get_noise_3dv(v) * 0.8))
-	st.generate_normals()
-	return st.commit()
+## The mesh of a downloaded model: the biggest piece in it.
+func _model(name_: String) -> Array:
+	var scene := (load(ASSETS + name_ + "/" + name_ + ".gltf") as PackedScene).instantiate()
+	var best: Array = []
+	for mi: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+		var s := mi.mesh.get_aabb().size
+		best.append([mi.mesh, maxf(s.x, maxf(s.y, s.z))])
+	scene.free()
+	return best
 
 
-## Fallen rock along the rim and on the ledges.
-func _build_boulders(mat: Material) -> void:
-	var sets: Array = [[], [], [], []]
+## Scanned rocks (Poly Haven, CC0) along the rim and on the ledges, dead wood
+## and roots between them, and tufts of grass and fern on the flat ground.
+func _build_boulders() -> void:
+	_scatter(_model("boulder_01") + _model("rock_moss_set_01"), 900, 12.0, 70.0, 1.0, 9.0, 260.0)
+	_scatter(_model("root_cluster_01") + _model("dead_tree_trunk"), 90, 10.0, 30.0, 2.0, 6.0, 200.0)
+	_scatter(_model("grass_medium_01") + _model("fern_02"), 8000, 0.0, 30.0, 0.8, 2.2, 75.0)
+
+
+## `count` pieces of `models`, between near and far (m) from the footprint,
+## each sized from small to big (m across), drawn up to `range_`.
+func _scatter(models: Array, count: int, near: float, far: float, small: float, big: float, range_: float) -> void:
+	# Grouped into squares, so the far ones can be left out.
+	var sets := {} # [model, square] -> transforms
 	var tries := 0
-	var count := 0
-	while count < 1400 and tries < 60000:
+	var made := 0
+	while made < count and tries < count * 80:
 		tries += 1
-		var x := _rng.randf_range(-HALF + 8.0, HALF - 8.0)
-		var z := _rng.randf_range(-HALF + 8.0, HALF - 8.0)
+		var x := _rng.randf_range(-260.0, 260.0)
+		var z := _rng.randf_range(-260.0, 260.0)
 		var i := clampi(int(round((z + HALF) / CELL)), 0, _side - 1) * _side + clampi(int(round((x + HALF) / CELL)), 0, _side - 1)
 		var d := _dist[i]
-		if d < 10.0 or d > 70.0:
+		if d < near or d > far:
 			continue
 		var y := get_height(x, z)
-		if y < -150.0:
+		if y < -90.0:
 			continue
-		var r := pow(_rng.randf(), 3.0) * (7.0 if d > 22.0 else 2.2) + 0.5
-		var basis := Basis.from_euler(Vector3(_rng.randf() * TAU, _rng.randf() * TAU, _rng.randf() * TAU)) \
-			.scaled(Vector3(r, r * _rng.randf_range(0.5, 1.1), r * _rng.randf_range(0.7, 1.3)))
-		sets[count % 4].append(Transform3D(basis, Vector3(x, y + r * 0.15, z)))
-		count += 1
-	for k in 4:
+		if near < 1.0 and (absf(y - TOP) > 0.6 or _noise.get_noise_2d(x * 1.7, z * 1.7) < 0.08 or Vector2(x + 58.0, z + 9.0).length() < 12.0):
+			continue # tufts grow in patches on level ground, not where you arrive
+		var k := _rng.randi() % models.size()
+		var r := lerpf(small, big, pow(_rng.randf(), 2.5))
+		var scale: float = r / models[k][1]
+		var basis := Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3.ONE * scale)
+		var key := [k, Vector2i(floori(x / 60.0), floori(z / 60.0))]
+		if not sets.has(key):
+			sets[key] = []
+		# The pieces lie side by side in their file: put each one's own foot here.
+		var box: AABB = (models[k][0] as Mesh).get_aabb()
+		var foot := Vector3(box.get_center().x, box.position.y, box.get_center().z)
+		sets[key].append(Transform3D(basis, Vector3(x, y - r * 0.06, z) - basis * foot))
+		made += 1
+	for key: Array in sets:
+		var list: Array = sets[key]
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_colors = true
-		mm.mesh = _boulder_mesh(200 + k)
-		mm.instance_count = sets[k].size()
-		for i in sets[k].size():
-			mm.set_instance_transform(i, sets[k][i])
-			var s := clampf(1.0 + sets[k][i].origin.y / 220.0, 0.3, 1.0)
-			mm.set_instance_color(i, Color(s, s, s))
+		mm.mesh = models[key[0]][0]
+		mm.instance_count = list.size()
+		var mid := Vector3((key[1].x + 0.5) * 60.0, 0.0, (key[1].y + 0.5) * 60.0)
+		for n in list.size():
+			var t: Transform3D = list[n]
+			t.origin -= mid
+			mm.set_instance_transform(n, t)
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
-		mmi.material_override = mat
+		mmi.position = mid
+		mmi.visibility_range_end = range_
+		if range_ < 100.0:
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mmi)
 
 

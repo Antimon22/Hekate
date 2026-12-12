@@ -17,6 +17,7 @@ const KEEP := ["Kanaele", "Stege_Kanaele"]
 const LEAVES := {"Laub": ["leaf_ivy", 2.1], "Moosblatt": ["leaf_moss", 1.9]}
 
 var _leaf_mats := {}
+var _steps_mat: StandardMaterial3D
 
 
 func _post_import(scene: Node) -> Object:
@@ -24,10 +25,224 @@ func _post_import(scene: Node) -> Object:
 	var list := scene.find_children("*", "MeshInstance3D", true, false)
 	if scene is MeshInstance3D:
 		list.append(scene)
+	_square_and_clear(list)
 	for mi: MeshInstance3D in list:
 		_leafify(mi)
 		_chunk(mi, scene)
 	return scene
+
+
+## The paving and stairs of the city were built of crooked blocks. Here every
+## block of the ways is squared off (clean, straight steps) and given a scanned
+## stone texture, and whatever beam or block sticks into the middle of a way is
+## taken out, from the picture and from the collision.
+func _square_and_clear(list: Array) -> void:
+	var ways: Array = []
+	var walls: Array = []
+	for mi: MeshInstance3D in list:
+		var n := str(mi.name)
+		if mi.mesh == null:
+			continue
+		if n.begins_with("Wege") or n.begins_with("Stege_Wege"):
+			ways.append(mi)
+		elif n.begins_with("Stege_Mauern"):
+			walls.append(mi)
+	if ways.is_empty():
+		return
+	# Where one walks: the tops of the paving, on a half-metre grid.
+	var floor_ := {} # Vector2i -> Array of heights
+	for mi: MeshInstance3D in ways:
+		for s in mi.mesh.get_surface_count():
+			var mat := mi.mesh.surface_get_material(s)
+			if mat == null or mat.resource_name != "pflaster":
+				continue
+			var arr: Array = (mi.mesh as ArrayMesh).surface_get_arrays(s)
+			var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+			for t in range(0, idx.size(), 3):
+				var a := v[idx[t]]
+				var b := v[idx[t + 1]]
+				var c := v[idx[t + 2]]
+				var normal := (c - a).cross(b - a)
+				if normal.normalized().y < 0.85:
+					continue
+				for u in 5:
+					for w in 5 - u:
+						var p := a + (b - a) * (u / 4.0) + (c - a) * (w / 4.0)
+						var key := Vector2i(floori(p.x * 2.0), floori(p.z * 2.0))
+						if not floor_.has(key):
+							floor_[key] = []
+						floor_[key].append(p.y)
+	var removed := 0
+	for mi: MeshInstance3D in ways + walls:
+		removed += _rework(mi, floor_, ways.has(mi))
+	print("[chunk_import] ways squared, %d blocks taken out of the way" % removed)
+
+
+## Is there paving at about this height on this cell?
+func _paved(floor_: Dictionary, key: Vector2i, y: float) -> bool:
+	for h: float in floor_.get(key, []):
+		if absf(h - y) < 0.45:
+			return true
+	return false
+
+
+## Does the box stand or hang in the walking space in the middle of a way?
+func _in_the_way(box: AABB, floor_: Dictionary) -> bool:
+	if maxf(box.size.x, maxf(box.size.y, box.size.z)) > 5.0:
+		return false
+	var found := 0
+	for ix in range(floori(box.position.x * 2.0), floori(box.end.x * 2.0) + 1):
+		for iz in range(floori(box.position.z * 2.0), floori(box.end.z * 2.0) + 1):
+			var key := Vector2i(ix, iz)
+			for y: float in floor_.get(key, []):
+				if box.end.y < y + 0.45 or box.position.y > y + 1.7:
+					continue
+				# Paved a step further on every side: not the rim of the way.
+				if _paved(floor_, key + Vector2i(2, 0), y) and _paved(floor_, key - Vector2i(2, 0), y) \
+						and _paved(floor_, key + Vector2i(0, 2), y) and _paved(floor_, key - Vector2i(0, 2), y):
+					found += 1
+					break
+	return found >= 2
+
+
+func _rework(mi: MeshInstance3D, floor_: Dictionary, is_way: bool) -> int:
+	var mesh := mi.mesh as ArrayMesh
+	var out := ArrayMesh.new()
+	var gone: Array[AABB] = []
+	for s in mesh.get_surface_count():
+		var arr := mesh.surface_get_arrays(s)
+		var mat := mesh.surface_get_material(s)
+		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var kept := 0
+		var square := is_way and mat != null and mat.resource_name == "pflaster"
+		# The blocks follow each other in the list, 12 triangles each.
+		for first in range(0, idx.size() - 35, 36):
+			var box := AABB(v[idx[first]], Vector3.ZERO)
+			for i in range(first, first + 36):
+				box = box.expand(v[idx[i]])
+			var top_of_way := is_way and mat != null and mat.resource_name == "pflaster"
+			if not top_of_way and _in_the_way(box, floor_):
+				gone.append(box.grow(0.02))
+				continue
+			kept += 1
+			if square:
+				_add_square(st, v, idx, first)
+			else:
+				for i in range(first, first + 36):
+					var k := idx[i]
+					for a: int in [Mesh.ARRAY_NORMAL, Mesh.ARRAY_TEX_UV, Mesh.ARRAY_TANGENT]:
+						if arr[a] == null:
+							continue
+						if a == Mesh.ARRAY_NORMAL:
+							st.set_normal(arr[a][k])
+						elif a == Mesh.ARRAY_TEX_UV:
+							st.set_uv(arr[a][k])
+						else:
+							st.set_tangent(Plane(arr[a][k * 4], arr[a][k * 4 + 1], arr[a][k * 4 + 2], arr[a][k * 4 + 3]))
+					st.add_vertex(v[k])
+		if kept == 0:
+			continue
+		st.index()
+		if square:
+			st.generate_tangents()
+		out = st.commit(out)
+		out.surface_set_material(out.get_surface_count() - 1, _steps_material() if square else mat)
+		out.surface_set_name(out.get_surface_count() - 1, mesh.surface_get_name(s))
+	mi.mesh = out
+	if not gone.is_empty():
+		for cs: CollisionShape3D in mi.find_children("*", "CollisionShape3D", true, false):
+			var shape := cs.shape as ConcavePolygonShape3D
+			if shape == null:
+				continue
+			var faces := shape.get_faces()
+			var left := PackedVector3Array()
+			for t in range(0, faces.size(), 3):
+				var inside := false
+				for g in gone:
+					if g.has_point(faces[t]) and g.has_point(faces[t + 1]) and g.has_point(faces[t + 2]):
+						inside = true
+						break
+				if not inside:
+					left.append_array([faces[t], faces[t + 1], faces[t + 2]])
+			shape.set_faces(left)
+	return gone.size()
+
+
+## A crooked block as a straight one: its three main directions from its faces,
+## its size from the corners, flat sides and sharp edges.
+func _add_square(st: SurfaceTool, v: PackedVector3Array, idx: PackedInt32Array, first: int) -> void:
+	var axes: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
+	var guess: Array[Vector3] = []
+	var mid := Vector3.ZERO
+	for i in range(first, first + 36):
+		mid += v[idx[i]] / 36.0
+	for t in range(first, first + 36, 6): # one face: two triangles
+		var n := Vector3.ZERO
+		for k in [0, 3]:
+			var a := v[idx[t + k]]
+			n += (v[idx[t + k + 2]] - a).cross(v[idx[t + k + 1]] - a).normalized()
+		n = n.normalized()
+		var found := false
+		for j in guess.size():
+			if absf(guess[j].dot(n)) > 0.7:
+				axes[j] += n * signf(guess[j].dot(n))
+				found = true
+		if not found and guess.size() < 3:
+			axes[guess.size()] = n
+			guess.append(n)
+	if guess.size() < 3:
+		return
+	# Square them: keep the one closest to upright, straighten the others to it.
+	var up := 0
+	for j in 3:
+		if absf(axes[j].normalized().y) > absf(axes[up].normalized().y):
+			up = j
+	var y := axes[up].normalized() * signf(axes[up].y if axes[up].y != 0.0 else 1.0)
+	var x := axes[(up + 1) % 3].normalized()
+	x = (x - y * x.dot(y)).normalized()
+	var z := x.cross(y)
+	var lo := Vector3.ONE * 1e9
+	var hi := -lo
+	for i in range(first, first + 36):
+		var d := v[idx[i]] - mid
+		var q := Vector3(d.dot(x), d.dot(y), d.dot(z))
+		lo = lo.min(q)
+		hi = hi.max(q)
+	# The jitter pulls the corners out: take a little off, keep the top level.
+	lo += Vector3(0.03, 0.0, 0.03)
+	hi -= Vector3(0.03, 0.02, 0.03)
+	var c: Array[Vector3] = []
+	for i in 8:
+		c.append(mid + x * (hi.x if i & 1 else lo.x) + y * (hi.y if i & 2 else lo.y) + z * (hi.z if i & 4 else lo.z))
+	for f: Array in [[2, 3, 6, 7, y], [0, 4, 1, 5, -y], [1, 5, 3, 7, x], [0, 2, 4, 6, -x], [4, 6, 5, 7, z], [0, 1, 2, 3, -z]]:
+		var n: Vector3 = f[4]
+		var q: Array = [c[f[0]], c[f[1]], c[f[2]], c[f[3]]]
+		for tri: Array in [[0, 1, 2], [2, 1, 3]]:
+			var order: Array = tri
+			if (q[tri[2]] - q[tri[0]]).cross(q[tri[1]] - q[tri[0]]).dot(n) < 0.0:
+				order = [tri[0], tri[2], tri[1]]
+			for k: int in order:
+				var p: Vector3 = q[k]
+				st.set_normal(n)
+				st.set_uv(Vector2(p.dot(x), p.dot(z)) / 3.0 if absf(n.y) > 0.5 else Vector2(p.dot(x) + p.dot(z), p.y) / 3.0)
+				st.add_vertex(p)
+
+
+func _steps_material() -> StandardMaterial3D:
+	if _steps_mat == null:
+		var dir := "res://worlds/monster/assets/steps_"
+		_steps_mat = StandardMaterial3D.new()
+		_steps_mat.resource_name = "Stufen"
+		_steps_mat.albedo_texture = load(dir + "albedo.jpg")
+		_steps_mat.albedo_color = Color(1.05, 1.0, 0.94)
+		_steps_mat.normal_enabled = true
+		_steps_mat.normal_texture = load(dir + "normal.jpg")
+		_steps_mat.roughness_texture = load(dir + "rough.jpg")
+	return _steps_mat
 
 
 ## Every square of a leaf material (two triangles, four corners) is rebuilt as a

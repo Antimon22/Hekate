@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode cull_disabled;
 #include "strands.gdshaderinc"
+#include "motion.gdshaderinc"
 // Baked colour / normal / ORM of the model + a world-space (triplanar) rock detail layer so that surfaces stay sharp up close.
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -23,6 +24,9 @@ varying vec3 wnrm;
 
 void vertex() {
 	VERTEX += strand_offset(UV2, MODEL_MATRIX);
+	if (UV2.y < 0.5) {
+		VERTEX += inverse(mat3(MODEL_MATRIX)) * giant_motion((MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz);
+	}
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wnrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }

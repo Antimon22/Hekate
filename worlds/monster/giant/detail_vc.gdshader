@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode cull_disabled;
 #include "strands.gdshaderinc"
+#include "motion.gdshaderinc"
 // Vertex-coloured parts (scales, sinews): colour from the mesh, surface structure from a world-space rock detail layer.
 uniform sampler2D detail_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D detail_a : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -13,6 +14,9 @@ varying vec3 wpos;
 varying vec3 wnrm;
 void vertex() {
 	VERTEX += strand_offset(UV2, MODEL_MATRIX);
+	if (UV2.y < 0.5) {
+		VERTEX += inverse(mat3(MODEL_MATRIX)) * giant_motion((MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz);
+	}
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wnrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }

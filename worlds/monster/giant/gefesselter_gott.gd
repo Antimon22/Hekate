@@ -55,6 +55,8 @@ func _prepare(n: Node) -> void:
 					bm.vertex_color_use_as_albedo = true
 					if key == "Haar":
 						bm.albedo_color = Color(0.62, 0.58, 0.52)
+					if key != "Flamme": # these move with him
+						mi.set_surface_override_material(i, _moving(bm))
 	for c in n.get_children():
 		_prepare(c)
 
@@ -63,6 +65,17 @@ func _with_strands(sm: ShaderMaterial) -> ShaderMaterial:
 	sm.set_shader_parameter("strand_tex", strands.texture)
 	sm.set_shader_parameter("strand_count", float(strands.strands.size()))
 	return sm
+
+
+func _moving(m: BaseMaterial3D) -> ShaderMaterial:
+	var key := "move_" + m.resource_name
+	if not _cache.has(key):
+		var sm := ShaderMaterial.new()
+		sm.shader = load(_dir + "/vc_motion.gdshader")
+		sm.set_shader_parameter("albedo", m.albedo_color)
+		sm.set_shader_parameter("rough", m.roughness)
+		_cache[key] = sm
+	return _cache[key]
 
 
 func _detail_material(m: StandardMaterial3D) -> ShaderMaterial:

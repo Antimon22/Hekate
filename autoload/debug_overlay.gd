@@ -10,6 +10,10 @@ var _accum := 0.0
 const AA_MODES := ["MSAA 4x", "MSAA 4x + SMAA", "TAA + MSAA 2x", "FSR2 (native)", "Off"]
 const DEFAULT_AA := 2 ## matches project.godot (TAA + MSAA 2x)
 var aa_mode := DEFAULT_AA
+## F9: FSR 2 upscaling on/off (the 3D picture is rendered smaller and scaled up:
+## faster, a little softer).
+const UPSCALE := 0.67
+var upscaling := false
 
 
 func _ready() -> void:
@@ -34,6 +38,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("cycle_aa"):
 		set_aa_mode((aa_mode + 1) % AA_MODES.size())
 		print("AA: ", AA_MODES[aa_mode])
+	elif event.is_action_pressed("upscale") and not event.is_echo():
+		set_upscaling(not upscaling)
+		Profiles.show_toast("FSR 2: %s" % ("an" if upscaling else "aus"))
+		print("FSR 2: ", upscaling)
 	elif event.is_action_pressed("toggle_fullscreen"):
 		var w := get_window()
 		w.mode = Window.MODE_MAXIMIZED if w.mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
@@ -47,6 +55,18 @@ func set_aa_mode(mode: int) -> void:
 	vp.use_taa = mode == 2
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2 if mode == 3 else Viewport.SCALING_3D_MODE_BILINEAR
 	vp.scaling_3d_scale = 1.0
+	upscaling = false
+
+
+func set_upscaling(on: bool) -> void:
+	set_aa_mode(aa_mode) # back to the chosen anti-aliasing first
+	if not on:
+		return
+	var vp := get_viewport()
+	vp.use_taa = false # FSR 2 brings its own
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2
+	vp.scaling_3d_scale = UPSCALE
+	upscaling = true
 
 
 func _process(delta: float) -> void:
@@ -66,5 +86,5 @@ func _process(delta: float) -> void:
 		var hv := Vector2(p.velocity.x, p.velocity.z).length()
 		lines.append("Pos %.1f, %.1f, %.1f   Speed %.1f m/s" % [p.global_position.x, p.global_position.y, p.global_position.z, hv])
 	lines.append("AA %s" % AA_MODES[aa_mode])
-	lines.append("[1] fly as a bird  [F3] look at hands  [F4] crow  [F5] hide  [V] camera  [F7] anti-aliasing  [K] key home  [N] multiplayer  [P] profile  [Esc] free mouse")
+	lines.append("[1] fly as a bird  [F3] look at hands  [F4] crow  [F5] hide  [V] camera  [F7] anti-aliasing  [F9] FSR 2  [K] key home  [N] multiplayer  [P] profile  [Esc] free mouse")
 	_label.text = "\n".join(lines)
