@@ -7,6 +7,7 @@ extends Node
 ## built from fixed seeds, so terrain, grass, rocks and lake already match.
 ##
 ## N opens the menu (NetMenu). For testing from the command line (after `--`):
+##   --name=<name>          the name above your head (this run only)
 ##   --host[=port]          host right away
 ##   --join=<addr>[:port]   join right away
 ##   --netwalk              the local player keeps walking forward (and jumps)
@@ -37,6 +38,9 @@ var _puppets := {} # peer id -> Player
 var _send_t := 0.0
 var _hosting := false
 var _args := {}
+const NAME_MAX := 20
+var player_name := "Player"
+var _names := {} # peer id -> name
 
 
 func _ready() -> void:
@@ -48,6 +52,11 @@ func _ready() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS) == OK:
 		last_address = cfg.get_value("net", "last_address", "")
+		player_name = cfg.get_value("net", "player_name", "")
+	if player_name.is_empty():
+		player_name = OS.get_environment("USERNAME").left(NAME_MAX) # a start; change it in the menu
+	if player_name.is_empty():
+		player_name = "Player"
 	var menu := NetMenu.new()
 	menu.name = "Menu"
 	add_child(menu)
@@ -55,6 +64,8 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=", true, 1)
 		_args[kv[0]] = kv[1] if kv.size() > 1 else ""
+	if _args.has("name"):
+		player_name = _args["name"].left(NAME_MAX) # for this run only
 	if _args.has("host"):
 		host.call_deferred(int(_args["host"]) if _args["host"].is_valid_int() else DEFAULT_PORT)
 	elif _args.has("join"):
@@ -211,9 +222,28 @@ func _puppet(id: int) -> Player:
 	pup.is_remote = true
 	pup.name = "Remote_%d" % id
 	pup.get_node("CameraRig").free() # its camera and hands belong to the other game
+	pup.add_child(_name_tag())
 	scene.add_child(pup)
 	_puppets[id] = pup
 	return pup
+
+
+func _name_tag() -> Label3D:
+	var tag := Label3D.new()
+	tag.name = "NameTag"
+	tag.position = Vector3(0.0, 2.15, 0.0)
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.fixed_size = true # same size on screen near and far
+	tag.pixel_size = 0.0007
+	tag.no_depth_test = true # seen through grass and hills: you can always find each other
+	tag.render_priority = 10
+	tag.font_size = 36
+	tag.outline_size = 10
+	tag.modulate = Color(0.75, 0.9, 1.0)
+	tag.outline_modulate = Color(0.0, 0.0, 0.0, 0.8)
+	tag.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	tag.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return tag
 
 
 func _drop_puppet(id: int) -> void:
@@ -224,6 +254,7 @@ func _drop_puppet(id: int) -> void:
 
 
 func _on_peer_connected(id: int) -> void:
+	_hello.rpc_id(id, player_name)
 	if _hosting:
 		_wind.rpc_id(id, FX.wind_state())
 	_update_status()
@@ -231,6 +262,7 @@ func _on_peer_connected(id: int) -> void:
 
 func _on_peer_disconnected(id: int) -> void:
 	_drop_puppet(id)
+	_names.erase(id)
 	peer_left.emit(id)
 	_update_status()
 
@@ -268,9 +300,52 @@ func _set_status(text: String) -> void:
 
 func _remember(address: String) -> void:
 	last_address = address
+	_save()
+
+
+func _save() -> void:
 	var cfg := ConfigFile.new()
-	cfg.set_value("net", "last_address", address)
+	cfg.set_value("net", "last_address", last_address)
+	cfg.set_value("net", "player_name", player_name)
 	cfg.save(SETTINGS)
+
+
+## Your name, shown above your head in the other games.
+func set_player_name(n: String) -> void:
+	n = n.strip_edges().left(NAME_MAX)
+	if n.is_empty() or n == player_name:
+		return
+	player_name = n
+	_save()
+	if is_online():
+		_hello.rpc(player_name)
+
+
+## Another player's name (sent to each new peer on connect, and on change).
+@rpc("any_peer", "call_remote", "reliable")
+func _hello(n: String) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	_names[id] = n.strip_edges().left(NAME_MAX)
+
+
+func name_of(id: int) -> String:
+	return _names.get(id, "Player")
+
+
+## Name tags: the other players' names and how far away they are, kept
+## readable at any distance and drawn through grass and hills.
+func _process(_delta: float) -> void:
+	var me := FX.player as Node3D
+	var cam := get_viewport().get_camera_3d()
+	var from := cam.global_position if cam else (me.global_position if is_instance_valid(me) else Vector3.ZERO)
+	for id in _puppets:
+		var pup: Player = _puppets[id]
+		if not is_instance_valid(pup):
+			continue
+		var tag := pup.get_node_or_null("NameTag") as Label3D
+		if tag:
+			var d := from.distance_to(pup.global_position)
+			tag.text = name_of(id) if d < 12.0 else "%s\n%d m" % [name_of(id), roundi(d)]
 
 
 ## This machine's Tailscale addresses (100.64.0.0/10), for the menu.

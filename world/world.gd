@@ -379,12 +379,15 @@ func _drop_remote_bird(id: int) -> void:
 	_remote_birds.erase(id)
 
 
-## Joined on top of another player (everyone starts on the same hill):
-## step 3 m to the side, still facing the same way.
+## Joined on top of another player (everyone starts on the same hill, facing
+## the same way): step 4 m out in front of them and turn round, so each
+## sees the other straight away.
 func make_room(other: Vector3) -> void:
-	var right := Vector3(cos(player.rig.yaw), 0.0, -sin(player.rig.yaw))
-	var at := other + right * 3.0
+	var fwd := Vector3(-sin(player.rig.yaw), 0.0, -cos(player.rig.yaw))
+	var at := other + fwd * 4.0
 	at.y = terrain.get_height(at.x, at.z) + 0.05
 	player.global_position = at
 	player.velocity = Vector3.ZERO
 	player.reset_physics_interpolation()
+	player.rig.yaw = wrapf(player.rig.yaw + PI, -PI, PI)
+	player.body.rotation.y = player.rig.yaw

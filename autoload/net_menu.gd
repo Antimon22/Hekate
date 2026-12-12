@@ -7,6 +7,7 @@ extends CanvasLayer
 var _root: Control
 var _ips: Label
 var _address: LineEdit
+var _name_edit: LineEdit
 var _status: Label
 var _hud: Label
 var _leave: Button
@@ -56,6 +57,25 @@ func _ready() -> void:
 	_ips = Label.new()
 	_ips.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(_ips)
+
+	var name_row := HBoxContainer.new()
+	box.add_child(name_row)
+	var name_label := Label.new()
+	name_label.text = "Your name"
+	name_row.add_child(name_label)
+	var name_edit := LineEdit.new()
+	name_edit.text = Net.player_name
+	name_edit.max_length = Net.NAME_MAX
+	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_edit.focus_entered.connect(func() -> void: Net.typing = true)
+	name_edit.focus_exited.connect(func() -> void:
+		Net.typing = false
+		Net.set_player_name(name_edit.text))
+	name_edit.text_submitted.connect(func(t: String) -> void:
+		Net.set_player_name(t)
+		name_edit.release_focus())
+	name_row.add_child(name_edit)
+	_name_edit = name_edit
 
 	var host := Button.new()
 	host.text = "Host a game"
@@ -122,6 +142,7 @@ func open_menu() -> void:
 
 func close_menu() -> void:
 	_address.release_focus()
+	_name_edit.release_focus()
 	Net.typing = false
 	_root.visible = false
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
