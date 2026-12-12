@@ -50,6 +50,26 @@ func _ready() -> void:
 	path.start = player.global_position
 	path.start_yaw = _start_yaw()
 	add_child(path)
+	# Old signposts at the edge of the path, far apart.
+	var signs := SignPosts.new()
+	signs.name = "SignPosts"
+	signs.terrain = terrain
+	signs.path = path
+	signs.start = player.global_position
+	add_child(signs)
+	# A weeping willow on the start hill, on the left of the first view.
+	var willow := Willow.new()
+	willow.name = "Willow"
+	add_child(willow)
+	willow.global_position = Willow.spot(terrain, player.global_position, _start_yaw(), path) - Vector3(0.0, 0.1, 0.0)
+	willow.rotation.y = 1.3
+	# Groups of broad island trees in the east, beyond the lake.
+	var trees := IslandTrees.new()
+	trees.name = "IslandTrees"
+	trees.terrain = terrain
+	trees.path = path
+	trees.start = player.global_position
+	add_child(trees)
 	var lake := Lake.new()
 	lake.name = "Lake"
 	lake.terrain = terrain

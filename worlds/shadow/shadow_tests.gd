@@ -14,6 +14,9 @@ extends Node
 ##   --transform=<dir> press 1 and film the player bursting into crows from a camera beside them
 ##   --mountains=<dir> screenshot the first view and the mountain range behind-left of it
 ##   --fireflies=<dir> spawn firefly groups in front of the player and screenshot their blinking
+##   --willow=<dir>  look at the willow on the start hill and screenshot its strands in the wind, a gust and a meteor blast
+##   --trees=<dir>   look at the island trees in the east from the start and up close, in wind and a meteor blast
+##   --signposts=<dir> walk up to the first signposts at the footpath and screenshot them
 ## Without these args this node does nothing.
 
 var _args := {}
@@ -27,7 +30,7 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=", true, 1)
 		_args[kv[0]] = kv[1] if kv.size() > 1 else ""
-	if _args.has("shots") or _args.has("listen") or _args.has("meteor") or _args.has("stars") or _args.has("beetles") or _args.has("hands") or _args.has("lake") or _args.has("crows") or _args.has("mountains") or _args.has("fireflies"):
+	if _args.has("shots") or _args.has("listen") or _args.has("meteor") or _args.has("stars") or _args.has("beetles") or _args.has("hands") or _args.has("lake") or _args.has("crows") or _args.has("mountains") or _args.has("fireflies") or _args.has("willow") or _args.has("trees") or _args.has("signposts"):
 		# Automated runs must not disturb whoever is at the desk: no focus
 		# stealing, window parked off-screen (start with --position too, so
 		# it never flashes up), and screenshots stay silent.
@@ -36,7 +39,7 @@ func _ready() -> void:
 		w.size = Vector2i(1920, 1080)
 		w.unfocusable = true
 		w.position = Vector2i(30000, 30000)
-		if _args.has("shots") or _args.has("lake") or _args.has("mountains"):
+		if _args.has("shots") or _args.has("lake") or _args.has("mountains") or _args.has("willow") or _args.has("trees") or _args.has("signposts"):
 			AudioServer.set_bus_mute(0, true)
 	if _args.has("shots"):
 		_run_shots.call_deferred(_args["shots"])
@@ -58,6 +61,12 @@ func _ready() -> void:
 		_run_listen.call_deferred(_args["listen"])
 	elif _args.has("fireflies"):
 		_run_fireflies.call_deferred(_args["fireflies"])
+	elif _args.has("signposts"):
+		_run_signposts.call_deferred(_args["signposts"])
+	elif _args.has("trees"):
+		_run_trees.call_deferred(_args["trees"])
+	elif _args.has("willow"):
+		_run_willow.call_deferred(_args["willow"])
 	elif _args.has("mountains"):
 		_run_mountains.call_deferred(_args["mountains"])
 	elif _args.has("transform"):
@@ -66,6 +75,8 @@ func _ready() -> void:
 		_run_birdland.call_deferred(_args["birdland"])
 	elif _args.has("bird"):
 		_run_bird.call_deferred(_args["bird"])
+	elif _args.has("pathmap"):
+		_run_pathmap.call_deferred(_args["pathmap"])
 	elif _args.has("crowspawn"):
 		_run_crowspawn.call_deferred(_args["crowspawn"])
 	elif _args.has("crows"):
@@ -314,6 +325,49 @@ func _path_shots(dir: String, rig) -> void:
 	p.velocity = Vector3.ZERO
 	p.reset_physics_interpolation()
 	await _frames(20)
+
+
+## Top-down map of the footpath over the terrain (2 m per pixel): height as
+## colour (dark green low, pale high), lake blue, path red, rocks black, start yellow.
+## Works headless. Usage: godot --headless --path . -- --world=shadow --pathmap=<file.png>
+func _run_pathmap(file: String) -> void:
+	await get_tree().process_frame
+	var scene := get_tree().current_scene
+	var fp := scene.get_node_or_null("FootPath") as FootPath
+	var tr := scene.get_node_or_null("Terrain") as Terrain
+	var res := 2
+	var n := tr.size_m / res
+	var img := Image.create(n, n, false, Image.FORMAT_RGB8)
+	for iz in n:
+		for ix in n:
+			var x := ix * res - tr.size_m * 0.5
+			var z := iz * res - tr.size_m * 0.5
+			var h := tr.get_height(x, z)
+			var g := clampf((h + 6.0) / 26.0, 0.0, 1.0)
+			var c := Color(0.15, 0.3, 0.1).lerp(Color(0.95, 0.9, 0.7), g)
+			if tr.lake_dn(x, z) < 1.0:
+				c = Color(0.1, 0.2, 0.45)
+			img.set_pixel(ix, iz, c)
+	var climb := 0.0
+	for i in fp.points.size():
+		var q := fp.points[i]
+		if i > 0:
+			climb += absf(tr.get_height(q.x, q.y) - tr.get_height(fp.points[i - 1].x, fp.points[i - 1].y))
+		var px := int((q.x + tr.size_m * 0.5) / res)
+		var pz := int((q.y + tr.size_m * 0.5) / res)
+		if px >= 0 and pz >= 0 and px < n and pz < n:
+			img.set_pixel(px, pz, Color(0.9, 0.1, 0.1))
+	var field := scene.get_node_or_null("Rocks") as RockField
+	if field:
+		for r: Dictionary in field.rocks:
+			var rp: Vector3 = r.pos
+			var w := maxi(int(r.radius * 2.0 / res), 1)
+			img.fill_rect(Rect2i(int((rp.x + tr.size_m * 0.5) / res) - w / 2, int((rp.z + tr.size_m * 0.5) / res) - w / 2, w, w), Color(0.05, 0.05, 0.05))
+	var s := FX.player.global_position
+	img.fill_rect(Rect2i(int((s.x + tr.size_m * 0.5) / res) - 2, int((s.z + tr.size_m * 0.5) / res) - 2, 5, 5), Color(1, 0.9, 0.1))
+	img.save_png(file)
+	print("pathmap: ", file, "  length %d m, total climb %.1f m" % [fp.points.size(), climb])
+	get_tree().quit()
 
 
 func _shot(dir: String, label: String) -> void:
@@ -1104,4 +1158,141 @@ func _run_transform(dir: String) -> void:
 		for c in flock.escort:
 			d += c.global_position.distance_to(p.global_position + Vector3.UP * 1.2)
 		print("  %.2f s: %d crows, avg %.1f m from the body, player visible %s (process frame %d, fps %d)" % [mk[0], flock.escort.size(), d / maxi(flock.escort.size(), 1), p.is_visible_in_tree(), Engine.get_process_frames(), Engine.get_frames_per_second()])
+	get_tree().quit()
+
+
+## --willow=<dir>: turns toward the willow on the start hill and screenshots it
+## from first and third person, a burst over 2 s to see the strands swing, and
+## one in a strong gust.
+func _run_willow(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	await _frames(120)
+	var w := get_tree().current_scene.get_node_or_null("Willow") as Node3D
+	if w == null:
+		print("  no willow")
+		get_tree().quit()
+		return
+	var rig := _rig()
+	var p := FX.player.global_position
+	var to := w.global_position - p
+	var yaw := atan2(-to.x, -to.z)
+	print("  willow at %s, %.1f m from the start, ground %.2f" % [w.global_position, Vector2(to.x, to.z).length(), w.global_position.y])
+	_shot(dir, "60_willow_a_start")
+	rig.set_view(1, yaw, 0.12)
+	await _frames(40)
+	for i in 4:
+		_shot(dir, "60_willow_b_fp_%d" % i)
+		await _frames(30)
+	rig.set_view(0, yaw + 0.5, 0.05)
+	await _frames(40)
+	_shot(dir, "60_willow_c_third")
+	FX.wind_boost = 1.5
+	await _frames(60)
+	rig.set_view(1, yaw, 0.12)
+	await _frames(20)
+	for i in 3:
+		_shot(dir, "60_willow_d_gust_%d" % i)
+		await _frames(20)
+	# Meteor blast 60 m away on the far side: the pressure wave reaches the tree
+	# after ~0.9 s (70 m/s), then it whips back and forth.
+	FX.wind_boost = 0.0
+	await _frames(90)
+	var away := Vector3(-to.x, 0.0, -to.z).normalized() * -60.0
+	FX.pulse(w.global_position + away)
+	var t0 := Time.get_ticks_msec()
+	for mk in [[0.5, "a_before"], [0.95, "b_front"], [1.3, "c_pushed"], [2.2, "d_back"], [3.5, "e_whip"]]:
+		while Time.get_ticks_msec() - t0 < mk[0] * 1000.0:
+			await get_tree().process_frame
+		_shot(dir, "60_willow_e_blast_" + mk[1])
+	get_tree().quit()
+
+
+## --trees=<dir>: the island trees in the east: seen from the start, then the
+## player is put 25 m from the first group (third person) for a burst in the
+## wind, a strong gust and a meteor blast behind the trees.
+func _run_trees(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	await _frames(120)
+	var grove := get_tree().current_scene.get_node_or_null("IslandTrees") as IslandTrees
+	if grove == null or grove.trees.is_empty():
+		print("  no island trees")
+		get_tree().quit()
+		return
+	for t in grove.trees:
+		print("  tree %s at %s" % [t.name, t.global_position])
+	var rig := _rig()
+	var p := FX.player
+	var east := Vector3(1, 0, 0)
+	rig.set_view(1, atan2(-east.x, -east.z), 0.02)
+	await _frames(40)
+	_shot(dir, "62_trees_a_from_start_east")
+	var t0 := grove.trees[0].global_position
+	var back := Vector3(-1, 0, 0.3).normalized() * 25.0
+	var stand := t0 + back
+	var terrain := get_tree().current_scene.get_node("Terrain") as Terrain
+	stand.y = terrain.get_height(stand.x, stand.z) + 0.1
+	p.global_position = stand
+	p.velocity = Vector3.ZERO
+	p.reset_physics_interpolation()
+	var to := t0 - stand
+	var yaw := atan2(-to.x, -to.z)
+	rig.set_view(0, yaw, 0.1)
+	await _frames(90)
+	print("  stand %s player %s fps %d" % [stand, p.global_position, Engine.get_frames_per_second()])
+	for i in 3:
+		_shot(dir, "62_trees_b_wind_%d" % i)
+		await _frames(25)
+	FX.wind_boost = 1.5
+	await _frames(70)
+	_shot(dir, "62_trees_c_gust")
+	FX.wind_boost = 0.0
+	await _frames(90)
+	FX.pulse(t0 - back * 2.4)
+	var tm := Time.get_ticks_msec()
+	for mk in [[0.4, "a_before"], [1.0, "b_front"], [1.5, "c_pushed"], [2.4, "d_back"]]:
+		while Time.get_ticks_msec() - tm < mk[0] * 1000.0:
+			await get_tree().process_frame
+		_shot(dir, "62_trees_d_blast_" + mk[1])
+	get_tree().quit()
+
+
+## --signposts=<dir>: stands a few metres from the first signposts along the
+## footpath (standing on the path a few steps along), plus one shot from the start.
+func _run_signposts(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	await _frames(120)
+	var signs := get_tree().current_scene.get_node_or_null("SignPosts") as SignPosts
+	if signs == null or signs.posts.is_empty():
+		print("  no signposts")
+		get_tree().quit()
+		return
+	var rig := _rig()
+	var p := FX.player
+	var terrain := get_tree().current_scene.get_node("Terrain") as Terrain
+	var s := signs.posts[0].global_position
+	var to0 := s - p.global_position
+	for q in signs.posts:
+		print("  post at %s" % q.global_position)
+	print("  first post %.1f m from the start" % Vector2(to0.x, to0.z).length())
+	rig.set_view(1, atan2(-to0.x, -to0.z), -0.05)
+	await _frames(40)
+	_shot(dir, "63_signposts_a_from_start")
+	for i in mini(signs.posts.size(), 3):
+		var post := signs.posts[i]
+		var at := post.global_position
+		var face := post.global_transform.basis.z
+		face.y = 0.0
+		var stand := at + face.normalized() * 2.0 + face.cross(Vector3.UP).normalized() * 5.0 # on the path, a few steps along
+		stand.y = terrain.get_height(stand.x, stand.z) + 0.1
+		p.global_position = stand
+		p.velocity = Vector3.ZERO
+		p.reset_physics_interpolation()
+		var to := at - stand
+		rig.set_view(1, atan2(-to.x, -to.z), -0.15)
+		await _frames(60)
+		print("  post %d at %s" % [i, at])
+		_shot(dir, "63_signposts_b_post_%d" % i)
 	get_tree().quit()

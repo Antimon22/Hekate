@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://mwqfg13i1q6s"
-path="res://.godot/imported/innereien_ketten_final_Stumpf_albedo.jpg-efd33f6c1b80d07c8005ef37a3156650.ctex"
+path.s3tc="res://.godot/imported/innereien_ketten_final_Stumpf_albedo.jpg-efd33f6c1b80d07c8005ef37a3156650.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "2df19570d90d2d056d7727f8cb54f2c6"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://worlds/monster/giant/model/innereien_ketten_final_Stumpf_albedo.jpg"
-dest_files=["res://.godot/imported/innereien_ketten_final_Stumpf_albedo.jpg-efd33f6c1b80d07c8005ef37a3156650.ctex"]
+dest_files=["res://.godot/imported/innereien_ketten_final_Stumpf_albedo.jpg-efd33f6c1b80d07c8005ef37a3156650.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

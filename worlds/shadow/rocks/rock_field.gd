@@ -6,16 +6,21 @@ extends Node3D
 ## the slope. Outcrops are a big boulder with smaller ones around it; loose
 ## stones are scattered between. Erratics are lone giants the ice left behind:
 ## much bigger, sitting high on the ground at an odd lean, with a few chips split
-## off at their foot. A cover mask (global fx_rock_mask) stops grass
+## off at their foot. Small stones are batched (MultiMesh per tile). A cover
+## mask (global fx_rock_mask) stops grass
 ## and plants growing through them; bigger rocks are solid.
 
 @export var terrain: Terrain
 @export var rock_seed := 4242
 @export var shape_count := 10
-@export var outcrops := 240
-@export var loose_stones := 880
-@export var erratics := 30
-@export var erratic_size := Vector2(5.5, 10.0) ## radius range (m)
+@export var outcrops := 1100
+@export var outcrop_size := Vector2(1.8, 6.5) ## radius range (m) of the main boulder; big ones are rarer
+@export var loose_stones := 7000
+@export var erratics := 110
+@export var erratic_size := Vector2(5.5, 13.0) ## radius range (m)
+## Stones smaller than this (radius, m) are drawn in batches (MultiMesh per
+## 64 m tile and shape) with no collision: there are thousands of them.
+@export var batch_below := 0.4
 @export var field_margin := 70.0 ## keep this far in from the terrain edge (its rim hills)
 @export var near_end := 45.0 ## detailed mesh hands over to the simple one here
 @export var far_end := 220.0 ## simple meshes end here (+ 60 m per metre of radius)
@@ -33,8 +38,15 @@ var _hull: Array[PackedVector3Array] = []
 var _mat: ShaderMaterial
 var _mask: Image
 var _rng := RandomNumberGenerator.new()
-var _placed: Array[Vector4] = [] # xz centre, radius, (unused)
+var _placed := {} # Vector2i cell -> Array of Vector3(x, z, radius), for the spacing checks
+var _giants: Array[Vector2] = [] # erratics, kept apart from each other
+var _max_r := 0.0 # biggest radius placed so far
+var _batches := {} # Vector3i(tile x, tile z, shape) -> Array of Transform3D
 var rocks: Array[Dictionary] = [] # for tests: {"pos", "radius"}
+var _shapes := {} # Vector2i(shape, size step) -> ConvexPolygonShape3D
+const SIZE_STEP := 1.04
+const CELL := 16.0 ## spacing grid (m)
+const TILE := 64.0 ## batch tile for the small stones (m)
 
 
 func _ready() -> void:
@@ -55,6 +67,7 @@ func _ready() -> void:
 	var side := int(terrain.size_m) * mask_res
 	_mask = Image.create(side, side, false, Image.FORMAT_L8)
 	_scatter()
+	_build_batches()
 	RenderingServer.global_shader_parameter_set("fx_rock_mask", ImageTexture.create_from_image(_mask))
 	print("Rocks: %d placed (%d erratics) in %d ms" % [rocks.size(), rocks.filter(func(r: Dictionary) -> bool: return r.radius > 4.9).size(), Time.get_ticks_msec() - t0])
 
@@ -76,11 +89,11 @@ func _scatter() -> void:
 			continue
 		# Keep them apart, so each one stands alone.
 		var lonely := true
-		for p in _placed:
-			if p.z > 4.9 and c.distance_to(Vector2(p.x, p.y)) < 70.0:
+		for g in _giants:
+			if c.distance_to(g) < 70.0:
 				lonely = false
 				break
-		if lonely and _erratic(Vector3(c.x, 0, c.y), _rng.randf_range(erratic_size.x, erratic_size.y)):
+		if lonely and _erratic(Vector3(c.x, 0, c.y), lerpf(erratic_size.x, erratic_size.y, pow(_rng.randf(), 1.6))):
 			e_made += 1
 	var tries := 0
 	var made := 0
@@ -95,12 +108,18 @@ func _scatter() -> void:
 			+ terrain.get_height(c.x, c.y + 20) + terrain.get_height(c.x, c.y - 20)) * 0.25
 		if h < around and _rng.randf() < 0.6:
 			continue
-		if _outcrop(Vector3(c.x, 0, c.y), _rng.randf_range(1.8, 4.5)):
+		if _outcrop(Vector3(c.x, 0, c.y), lerpf(outcrop_size.x, outcrop_size.y, pow(_rng.randf(), 2.2))):
 			made += 1
-	for i in loose_stones:
+	# Loose stones, mostly small; some in little clusters.
+	var i := 0
+	while i < loose_stones:
 		var c := _random_spot()
-		var r := lerpf(0.25, 1.4, pow(_rng.randf(), 2.0))
-		_rock(Vector3(c.x, 0, c.y), r, 0.35)
+		var n := 1 if _rng.randf() < 0.7 else _rng.randi_range(3, 7)
+		for j in n:
+			var o := Vector2.ZERO if j == 0 else Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(0.8, 4.0)
+			var r := lerpf(0.15, 1.5, pow(_rng.randf(), 2.4))
+			_rock(Vector3(c.x + o.x, 0, c.y + o.y), r, 0.35)
+			i += 1
 
 
 func _flat(p: Vector3) -> Vector3:
@@ -128,6 +147,7 @@ func _outcrop(c: Vector3, size: float) -> bool:
 func _erratic(c: Vector3, size: float) -> bool:
 	if not _rock(c, size, 0.3, Vector2(0.04, 0.1)):
 		return false
+	_giants.append(Vector2(c.x, c.z))
 	for i in _rng.randi_range(1, 4):
 		var a := _rng.randf() * TAU
 		var r := size * _rng.randf_range(0.08, 0.22)
@@ -139,17 +159,24 @@ func _erratic(c: Vector3, size: float) -> bool:
 ## One rock of the given radius (m) at x/z; tilt in radians at most; bury is the
 ## range of its height sunk below the lowest ground under it.
 func _rock(at: Vector3, radius: float, tilt: float, bury := Vector2(0.1, 0.25)) -> bool:
+	if radius > 0.4:
+		# Solid rocks come in 4 % size steps, so those of one shape and size
+		# share a collision hull (building a hull per rock is slow).
+		radius = pow(SIZE_STEP, roundf(log(radius) / log(SIZE_STEP)))
 	var xz := Vector2(at.x, at.z)
 	if xz.distance_to(Vector2(start.x, start.z)) < radius + 3.0:
 		return false
-	if path and path.distance(xz.x, xz.y) < radius + 1.5:
+	if path and path.distance(xz.x, xz.y) < radius + 2.0:
 		return false # keep the footpath clear
 	if terrain.get_height(xz.x, xz.y) < terrain.water_level + 0.3:
 		return false # not under the lake
-	for p in _placed:
-		if xz.distance_to(Vector2(p.x, p.y)) < (radius + p.z) * 0.8:
-			return false
-	_placed.append(Vector4(xz.x, xz.y, radius, 0))
+	if _crowded(xz, radius):
+		return false
+	var cell := Vector2i((xz / CELL).floor())
+	if not _placed.has(cell):
+		_placed[cell] = []
+	_placed[cell].append(Vector3(xz.x, xz.y, radius))
+	_max_r = maxf(_max_r, radius)
 
 	var k := _rng.randi() % shape_count
 	# Lean with the slope, plus a random tilt, any heading.
@@ -168,6 +195,15 @@ func _rock(at: Vector3, radius: float, tilt: float, bury := Vector2(0.1, 0.25)) 
 	var bottom := lo - height * _rng.randf_range(bury.x, bury.y)
 	var origin := Vector3(xz.x, bottom - aabb.position.y * radius, xz.y)
 	var xf := Transform3D(basis.scaled_local(Vector3.ONE * radius), origin)
+
+	if radius < batch_below:
+		var key := Vector3i(int(floor(xz.x / TILE)), int(floor(xz.y / TILE)), k)
+		if not _batches.has(key):
+			_batches[key] = []
+		_batches[key].append(xf)
+		_paint_mask(xf, k, Vector3(xz.x, 0, xz.y))
+		rocks.append({"pos": Vector3(xz.x, lo, xz.y), "radius": radius})
+		return true
 
 	var mi := MeshInstance3D.new()
 	mi.mesh = _near[k] if radius > 0.5 else _far[k]
@@ -194,11 +230,15 @@ func _rock(at: Vector3, radius: float, tilt: float, bury := Vector2(0.1, 0.25)) 
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if radius > 0.3 \
 			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if radius > 0.4:
-		var pts := PackedVector3Array()
-		for v in _hull[k]:
-			pts.append(v * radius)
-		var shape := ConvexPolygonShape3D.new()
-		shape.points = pts
+		var skey := Vector2i(k, roundi(log(radius) / log(SIZE_STEP)))
+		var shape: ConvexPolygonShape3D = _shapes.get(skey)
+		if shape == null:
+			var pts := PackedVector3Array()
+			for v in _hull[k]:
+				pts.append(v * radius)
+			shape = ConvexPolygonShape3D.new()
+			shape.points = pts
+			_shapes[skey] = shape
 		var col := CollisionShape3D.new()
 		col.shape = shape
 		var body := StaticBody3D.new()
@@ -210,6 +250,44 @@ func _rock(at: Vector3, radius: float, tilt: float, bury := Vector2(0.1, 0.25)) 
 	_paint_mask(xf, k, Vector3(xz.x, 0, xz.y))
 	rocks.append({"pos": Vector3(xz.x, lo, xz.y), "radius": radius})
 	return true
+
+
+## Too close to a rock already placed?
+func _crowded(xz: Vector2, radius: float) -> bool:
+	var reach := (radius + _max_r) * 0.8
+	var c0 := Vector2i(((xz - Vector2(reach, reach)) / CELL).floor())
+	var c1 := Vector2i(((xz + Vector2(reach, reach)) / CELL).floor())
+	for cz in range(c0.y, c1.y + 1):
+		for cx in range(c0.x, c1.x + 1):
+			var list = _placed.get(Vector2i(cx, cz))
+			if list == null:
+				continue
+			for p: Vector3 in list:
+				if xz.distance_to(Vector2(p.x, p.y)) < (radius + p.z) * 0.8:
+					return true
+	return false
+
+
+## The small stones: one MultiMesh per tile and shape, gone beyond ~2 tiles.
+func _build_batches() -> void:
+	for key: Vector3i in _batches:
+		var xfs: Array = _batches[key]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = _far[key.z]
+		mm.instance_count = xfs.size()
+		for i in xfs.size():
+			mm.set_instance_transform(i, xfs[i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = _mat
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# Range is measured to the tile's centre: a stone at the far edge of
+		# the tile shows from ~90 m, one at the near edge until ~150 m.
+		mmi.visibility_range_end = 120.0 + TILE * 0.5
+		mmi.visibility_range_end_margin = 20.0
+		add_child(mmi)
+	_batches.clear()
 
 
 ## Mark where the rock stands out of the ground, so grass does not grow through it.

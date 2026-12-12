@@ -9,7 +9,7 @@ const DOOR_RING := 9.0
 ## Doors around the ring: angle (degrees, 0 = straight ahead from the start), world, glow, sealed.
 const DOORS := [
 	[0.0, "shadow", Color(0.45, 0.62, 1.0), false],
-	[-95.0, "", Color(0.6, 0.6, 0.65), true],
+	[-95.0, "highsea", Color(0.3, 0.75, 0.85), false],
 	[95.0, "monster", Color(0.62, 0.35, 1.0), false], # password door (HouseDoor)
 ]
 const FIRE := Color(1.0, 0.55, 0.22)

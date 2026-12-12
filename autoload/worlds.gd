@@ -12,9 +12,10 @@ const WORLDS := {
 	"lobby": {"title": "Lobby", "scene": "res://worlds/lobby/lobby.tscn"},
 	"shadow": {"title": "Shadow", "scene": "res://worlds/shadow/shadow.tscn"},
 	"monster": {"title": "City of Life", "scene": "res://worlds/monster/monster.tscn"},
+	"highsea": {"title": "Highsea", "scene": "res://worlds/highsea/highsea.tscn"},
 }
 ## Order = index sent over the network (Net), so only ever append.
-const ORDER := ["lobby", "shadow", "monster"]
+const ORDER := ["lobby", "shadow", "monster", "highsea"]
 
 var traveling := false
 var _from := ""

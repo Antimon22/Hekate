@@ -8,7 +8,7 @@ uniform vec3 grass_color : source_color = vec3(0.13, 0.2, 0.09);
 uniform vec3 dry_color : source_color = vec3(0.20, 0.19, 0.11);
 uniform vec3 soil_color : source_color = vec3(0.085, 0.065, 0.05);
 uniform float soil_slope = 0.22;
-uniform vec3 path_color : source_color = vec3(0.17, 0.15, 0.12); // packed earth of the footpath
+uniform vec3 path_color : source_color = vec3(0.42, 0.37, 0.28); // packed earth of the footpath (lighter than the grass, so it reads at night)
 
 varying vec3 world_pos;
 varying vec3 world_normal;
@@ -49,11 +49,11 @@ void fragment() {
 	c = mix(c, soil_color, smoothstep(soil_slope - 0.08, soil_slope + 0.1, slope + (fine - 0.5) * 0.12));
 	// Footpath (FootPath): packed earth, ragged at the edges.
 	float path_d = fx_path_dist(p) + (fx_vnoise2(p * 0.8 + 3.0) - 0.5) * 0.45 + (fine - 0.5) * 0.15;
-	float tread = 1.0 - smoothstep(0.55, 1.0, path_d);
+	float tread = 1.0 - smoothstep(0.9, 1.45, path_d);
 	c = mix(c, path_color * (0.8 + 0.4 * fx_vnoise2(p * 4.0 + 9.0)), tread);
 	c *= 0.8 + 0.4 * fine;
 	ALBEDO = c;
-	ROUGHNESS = mix(0.95, 0.7, moss * near);
+	ROUGHNESS = mix(mix(0.95, 0.7, moss * near), 0.75, tread); // trodden earth has a faint sheen
 	SPECULAR = 0.25;
 	// Fibres catch a little light: bump the normal across them.
 	vec2 eps = vec2(0.01, 0.0);

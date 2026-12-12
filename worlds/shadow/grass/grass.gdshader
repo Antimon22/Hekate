@@ -76,7 +76,7 @@ void vertex() {
 	h *= 1.0 - fx_rock_cover(pos); // no blades through boulders
 	// Footpath: a bare tread, short trampled grass on its shoulders.
 	float path_d = fx_path_dist(pos) + (fx_vnoise2(pos * 0.7 + 5.0) - 0.5) * 0.5;
-	h *= smoothstep(0.55, 1.0, path_d) * mix(0.25, 1.0, smoothstep(1.0, 3.2, path_d));
+	h *= smoothstep(0.9, 1.45, path_d) * mix(0.2, 1.0, smoothstep(1.45, 3.8, path_d));
 
 	// LOD band: blades shrink away (dithered per blade) instead of popping.
 	float d = distance(pos, fx_camera_pos.xz);

@@ -43,6 +43,7 @@ same time, so a world must never break or depend on another one.
 | `worlds/lobby/` | the start: stone island with the doors to all worlds | — |
 | `worlds/shadow/` | moonlit meadow: grass, wind, crows, beetles, meteor, fireflies, lake | — |
 | `worlds/monster/` | "City of Life": the bound god on a crumbled mountain; reached through the password door in the lobby (right of the start) | — |
+| `worlds/highsea/` | open sea and a drifting clinker rowboat: Gerstner waves (`waves.gd`, shared by shader and boat), wind, F1 = storm (rain, lightning, synthesized sound); left door in the lobby | — |
 | `shared/` | building blocks for any world: `shared/portal/` (the door, `Portal`), `shared/house_door/` (door in the style of the city houses, optional password, `HouseDoor`), `shared/sky/` (night sky shader) | all worlds |
 | `player/` | the player (camera, animation, profiles' models, hands) | all worlds |
 | `art/` | assets several worlds use: characters, animations, crow, hands, orc | all worlds |

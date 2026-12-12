@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://e2envwmwm0uf"
-path="res://.godot/imported/kopf_final_Kopf_albedo.jpg-975e7a5b3e90f3b891f755abe098ab05.ctex"
+path.s3tc="res://.godot/imported/kopf_final_Kopf_albedo.jpg-975e7a5b3e90f3b891f755abe098ab05.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "9316870cadd641c03bf30f314dd3ed52"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://worlds/monster/giant/model/kopf_final_Kopf_albedo.jpg"
-dest_files=["res://.godot/imported/kopf_final_Kopf_albedo.jpg-975e7a5b3e90f3b891f755abe098ab05.ctex"]
+dest_files=["res://.godot/imported/kopf_final_Kopf_albedo.jpg-975e7a5b3e90f3b891f755abe098ab05.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

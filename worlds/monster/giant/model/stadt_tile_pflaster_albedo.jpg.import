@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bjkpw1ww17fcr"
-path="res://.godot/imported/stadt_tile_pflaster_albedo.jpg-7c734d7787943ce510750b6e0b1470fe.ctex"
+path.s3tc="res://.godot/imported/stadt_tile_pflaster_albedo.jpg-7c734d7787943ce510750b6e0b1470fe.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "c30dc26df81013d17f86e0ad27b0af01"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://worlds/monster/giant/model/stadt_tile_pflaster_albedo.jpg"
-dest_files=["res://.godot/imported/stadt_tile_pflaster_albedo.jpg-7c734d7787943ce510750b6e0b1470fe.ctex"]
+dest_files=["res://.godot/imported/stadt_tile_pflaster_albedo.jpg-7c734d7787943ce510750b6e0b1470fe.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

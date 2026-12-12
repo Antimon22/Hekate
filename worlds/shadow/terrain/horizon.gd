@@ -16,6 +16,10 @@ extends Node3D
 	{"r0": 2700.0, "r1": 6300.0, "base": 140.0, "amp": 210.0, "freq": 0.0006, "trees": 0.0, "cover": 0.0},
 ]
 @export var edge_height := 12.0 ## where the first ring starts (under the field's rim)
+## The radii above are laid out for a field this wide (half its side, m), the
+## first ring starting just inside its edge. A different Terrain (the sibling
+## node "Terrain") pushes all rings out or in by the difference.
+@export var designed_half := 768.0
 @export var shader: Shader = preload("res://worlds/shadow/terrain/horizon.gdshader")
 
 @export_group("Mountains")
@@ -33,6 +37,16 @@ extends Node3D
 
 
 func _ready() -> void:
+	var terrain := get_parent().get_node_or_null("Terrain") as Terrain
+	if terrain:
+		var shift := terrain.size_m * 0.5 - designed_half
+		var moved: Array[Dictionary] = []
+		for L in layers:
+			var M := L.duplicate()
+			M.r0 += shift
+			M.r1 += shift
+			moved.append(M)
+		layers = moved
 	var hill_mat := ShaderMaterial.new()
 	hill_mat.shader = shader
 	var tree_mat := ShaderMaterial.new()

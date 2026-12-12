@@ -1,0 +1,4 @@
+"Island Tree 01" and "Island Tree 02" from Poly Haven (https://polyhaven.com/a/island_tree_01,
+https://polyhaven.com/a/island_tree_02), CC0. Converted with Blender: the LOD1 mesh
+exported to glTF, textures shrunk to 2k (leaves and branches are the same for both trees,
+the leaf alpha is in leaves_diff.png). Wind: worlds/shadow/trees/island_tree.gdshader.

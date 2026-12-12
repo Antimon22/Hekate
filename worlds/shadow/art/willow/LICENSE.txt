@@ -1,0 +1,4 @@
+"Willow" (https://sketchfab.com/3d-models/willow-422de2372f3d46dfb314a0cd5da512fe)
+by evolveduk (https://sketchfab.com/evolveduk), licensed under CC-BY-4.0
+(http://creativecommons.org/licenses/by/4.0/). Used unchanged; the leaves are
+swayed by worlds/shadow/trees/willow.gdshader.

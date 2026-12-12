@@ -105,7 +105,7 @@ void vertex() {
 	keep *= 1.0 - step(max_slope, 1.0 - tn.y);
 	keep *= step(abs(pos.x), fx_terrain_size * 0.5 - 2.0) * step(abs(pos.y), fx_terrain_size * 0.5 - 2.0);
 	keep *= 1.0 - step(0.3, fx_rock_cover(pos)); // no plants through boulders
-	keep *= step(1.8, fx_path_dist(pos)); // none on the footpath or its trampled edges
+	keep *= step(2.4, fx_path_dist(pos)); // none on the footpath or its trampled edges
 	// The lake: rushes crowd the shore and stand out into the shallows; the rest keep to dry ground.
 	float above = ground - fx_water_level;
 	vec2 lake = fx_lake(pos); // only the lake basin and its shore, not every low hollow
