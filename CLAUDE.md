@@ -62,6 +62,7 @@ same time, so a world must never break or depend on another one.
 4. Place the player in `_ready`: `Worlds.arrived_from()` tells which world you
    came from, to put the player in front of that door, facing away from it.
    Set `FX.moon_light` if the world has a moon (the sky shader reads it).
+   Add a `HomeKey` (K = way back to the lobby from anywhere).
 5. Optional co-op hooks: `make_room(pos)`, `net_event(...)`, `net_bird(...)`.
    Players only see each other in the same world (Net sends the world id).
 
@@ -71,6 +72,13 @@ A free-standing stone door. Its front faces +Z; you walk through toward -Z.
 It opens when a player is near and the doorway glows in the target's colour.
 Walking through it calls `Worlds.travel(target)` (fade, load, fade in).
 Exports: `target`, `glow`, `sealed` (shut, for worlds still to come), `title`.
+Doors can come and go: `rise()`, `sink()`, `vanish_after(seconds)`; `locked` +
+`unlock()`. Shadow's arrival door sinks away a few seconds after you step out.
+
+**Way home (`shared/portal/home_key.gd`, class `HomeKey`):** a world adds
+`HomeKey.new()` as a child; then **K** makes a glowing key appear, a locked
+door to the lobby rises a few steps ahead, the key flies into its lock and
+turns, the door opens. Every world except the lobby should add one.
 
 ## Working conventions
 

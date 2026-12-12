@@ -103,9 +103,14 @@ func _enter_tree() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--travelshots="):
 			_travel_test.call_deferred(a.trim_prefix("--travelshots="))
+		if a.begins_with("--keyshots="):
+			_key_test.call_deferred(a.trim_prefix("--keyshots="))
 
 
 func _shot(dir: String, label: String) -> void:
+	if DisplayServer.get_name() == "headless":
+		print("[worlds] (headless) %s in %s" % [label, current_id()])
+		return
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png("%s/%s.png" % [dir, label])
 	print("[worlds] shot %s in %s" % [label, current_id()])
@@ -150,4 +155,31 @@ func _travel_test(dir: String) -> void:
 	await _walk_until("lobby", 20.0)
 	await _wait(3.0)
 	await _shot(dir, "5_lobby_back")
+	get_tree().quit()
+
+
+## --keyshots=<dir> (with --world=shadow): the arrival door sinking away,
+## then K: the key, the rising door, the key turning, walking through home.
+func _key_test(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	await _wait(3.0)
+	var p := FX.player as Player
+	p.rig.yaw += PI # look back at the door you came out of
+	await _wait(0.6)
+	await _shot(dir, "k1_arrival_door")
+	await _wait(5.5)
+	await _shot(dir, "k2_door_gone")
+	p.rig.yaw += PI * 0.6
+	await _wait(0.5)
+	var ev := InputEventAction.new()
+	ev.action = "home_key"
+	ev.pressed = true
+	Input.parse_input_event(ev)
+	for s in [[0.35, "k3_key"], [0.9, "k4_rising"], [0.9, "k5_flying"], [0.75, "k6_turned"], [1.2, "k7_open"]]:
+		await _wait(s[0])
+		await _shot(dir, s[1])
+	await _walk_until("lobby", 15.0)
+	await _wait(2.5)
+	await _shot(dir, "k8_lobby")
 	get_tree().quit()

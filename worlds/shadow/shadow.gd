@@ -418,3 +418,8 @@ func _lobby_door() -> void:
 	door.position = Vector3(at.x, terrain.get_height(at.x, at.z) - 0.04, at.z)
 	door.rotation.y = yaw + PI # its front (+Z) looks the way you do
 	add_child(door)
+	door.vanish_after(3.0) # once you have stepped out, it sinks away
+	# K: a key and a door home, wherever you are.
+	var key := HomeKey.new()
+	key.name = "HomeKey"
+	add_child(key)

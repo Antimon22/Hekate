@@ -7,23 +7,32 @@ extends Node3D
 ##
 ## The door faces +Z: you walk up to it from +Z and through it toward -Z.
 ## Built in code: stone frame, wooden leaf on a hinge, glow, light, name.
+##
+## A door can also come and go: rise() lifts it out of the ground, sink()
+## lowers it away and frees it, vanish_after(s) sinks it once nobody has used
+## it for s seconds. A locked door stays shut until unlock() (HomeKey).
 
 @export var target := "shadow"
 @export var glow := Color(0.45, 0.62, 1.0)
 @export var sealed := false
 @export var title := "" ## shown above the door; default: the target world's name
 @export var open_distance := 6.0
+@export var locked := false ## shut until unlock() (the key turns)
 
 const WIDTH := 1.3 ## doorway
 const HEIGHT := 2.5
 const POST := 0.22
 const DEPTH := 0.34
+const KEYHOLE_Y := 1.32 ## on the leaf, above the ring handle
 
 var _hinge: Node3D
 var _glow_mat: ShaderMaterial
 var _light: OmniLight3D
 var _open := 0.0
 var _ready_at := 0
+var _linger := -1.0 ## seconds left before it sinks away by itself; < 0: stays
+var _gone := false ## sinking: no more travel
+var _base_y := 0.0
 
 
 func _ready() -> void:
@@ -96,6 +105,8 @@ func _ready() -> void:
 		ring.rotation = Vector3(PI * 0.5, 0.0, 0.0)
 		ring.position = Vector3(WIDTH - 0.16, 1.05, z)
 		_hinge.add_child(ring)
+	var plate := _box(Vector3(0.12, 0.2, 0.1), Vector3(WIDTH - 0.16, KEYHOLE_Y, 0.0), iron, _hinge)
+	plate.name = "Keyhole"
 
 	_light = OmniLight3D.new()
 	_light.light_color = glow
@@ -139,9 +150,10 @@ func _box(size: Vector3, pos: Vector3, mat: Material, parent: Node = self) -> Me
 
 
 func _process(delta: float) -> void:
-	# Opens for anyone near it, you or the other players.
+	# Opens for anyone near it, you or the other players (a locked door waits for its key).
 	var near := false
-	if not sealed:
+	var me_near := false
+	if not sealed and not locked and not _gone:
 		var who: Array = []
 		who.append_array(Net.puppets())
 		if is_instance_valid(FX.player):
@@ -150,15 +162,62 @@ func _process(delta: float) -> void:
 			var d := Vector2(p.global_position.x - global_position.x, p.global_position.z - global_position.z)
 			if d.length() < open_distance and (p as Node3D).is_visible_in_tree():
 				near = true
+	if is_instance_valid(FX.player) and FX.player.is_inside_tree():
+		var d := Vector2(FX.player.global_position.x - global_position.x, FX.player.global_position.z - global_position.z)
+		me_near = d.length() < 1.8
 	_open = move_toward(_open, 1.0 if near else 0.0, delta / (0.9 if near else 1.4))
 	var k := smoothstep(0.0, 1.0, _open)
 	_hinge.rotation.y = deg_to_rad(105.0) * k # swings inward, away from you
 	_glow_mat.set_shader_parameter("open", k)
 	_light.light_energy = 2.2 * k
+	if _linger >= 0.0 and not _gone and not Worlds.traveling:
+		if not me_near:
+			_linger -= minf(delta, 0.1) # a long hitch (shaders compiling) must not use it up
+		if _linger < 0.0:
+			sink()
+
+
+## Point the key goes into (world space).
+func keyhole() -> Vector3:
+	return _hinge.to_global(Vector3(WIDTH - 0.16, KEYHOLE_Y, 0.06))
+
+
+func unlock() -> void:
+	locked = false
+
+
+## Sink away by itself after `seconds` in which you have not stood in it.
+func vanish_after(seconds: float) -> void:
+	_linger = seconds
+
+
+## Rise out of the ground (call right after adding it).
+func rise(time := 1.6) -> void:
+	_base_y = position.y
+	position.y = _base_y - (HEIGHT + 0.9)
+	var tw := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tw.tween_property(self, "position:y", _base_y, time)
+	_ready_at = Time.get_ticks_msec() + int(time * 1000.0)
+
+
+## Shut, sink into the ground and disappear.
+func sink(time := 2.2) -> void:
+	if _gone:
+		return
+	_gone = true
+	_linger = -1.0
+	var tw := create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	tw.tween_interval(0.9) # the leaf swings shut first
+	tw.tween_property(self, "position:y", position.y - (HEIGHT + 0.9), time)
+	tw.tween_callback(queue_free)
+
+
+func is_gone() -> bool:
+	return _gone
 
 
 func _on_body_entered(body: Node3D) -> void:
-	if sealed or Worlds.traveling or Time.get_ticks_msec() < _ready_at:
+	if sealed or locked or _gone or Worlds.traveling or Time.get_ticks_msec() < _ready_at:
 		return
 	if body is Player and not (body as Player).is_remote and _open > 0.5:
 		Worlds.travel(target)

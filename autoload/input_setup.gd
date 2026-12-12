@@ -21,6 +21,7 @@ const KEYS := {
 	"bird": [KEY_1],
 	"net_menu": [KEY_N],
 	"profile": [KEY_P],
+	"home_key": [KEY_K],
 }
 
 const PAD_BUTTONS := {
