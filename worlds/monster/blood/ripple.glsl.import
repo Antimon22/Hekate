@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://t4is73yh6lgf"
+path="res://.godot/imported/ripple.glsl-b547798738821bdf48f04fa9601deda2.res"
+
+[deps]
+
+source_file="res://worlds/monster/blood/ripple.glsl"
+dest_files=["res://.godot/imported/ripple.glsl-b547798738821bdf48f04fa9601deda2.res"]
+
+[params]
+

@@ -10,13 +10,16 @@ const DOOR_RING := 9.0
 const DOORS := [
 	[0.0, "shadow", Color(0.45, 0.62, 1.0), false],
 	[-95.0, "", Color(0.6, 0.6, 0.65), true],
-	[95.0, "", Color(0.6, 0.6, 0.65), true],
+	[95.0, "monster", Color(0.62, 0.35, 1.0), false], # password door (HouseDoor)
 ]
 const FIRE := Color(1.0, 0.55, 0.22)
 
 @onready var player: Player = $Player
 @onready var moon: DirectionalLight3D = $MoonLight
 var _torches: Array[OmniLight3D] = []
+var _door: HouseDoor ## the locked door to City of Life
+## The password was entered once: the door stays open for this run.
+static var _door_open := false
 var _t := 0.0
 
 
@@ -30,6 +33,9 @@ func _ready() -> void:
 	_fire_bowl()
 	for d in DOORS:
 		var a := deg_to_rad(d[0])
+		if d[1] == "monster":
+			_password_door(Vector3(sin(a), 0.0, -cos(a)) * DOOR_RING, -a)
+			continue
 		var door := Portal.new()
 		door.target = d[1]
 		door.glow = d[2]
@@ -40,6 +46,36 @@ func _ready() -> void:
 		door.rotation.y = -a # its front (+Z) faces the middle
 		add_child(door)
 	_place_player()
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--doorshots=") and not get_tree().root.has_node("DoorTests"):
+			var t := preload("res://worlds/lobby/door_tests.gd").new()
+			t.name = "DoorTests"
+			t.dir = a.trim_prefix("--doorshots=")
+			get_tree().root.add_child.call_deferred(t) # outlives the world
+
+
+## The door to City of Life: locked, the password opens it.
+func _password_door(at: Vector3, yaw: float) -> void:
+	_door = HouseDoor.new()
+	_door.name = "PasswordDoor"
+	_door.target = "monster"
+	_door.password = "555"
+	_door.title = Worlds.title_of("monster")
+	_door.position = at
+	_door.rotation.y = yaw # its front (+Z) faces the middle
+	add_child(_door)
+	if _door_open or Worlds.arrived_from() == "monster":
+		_door.unlock()
+	_door.unlocked.connect(func() -> void:
+		_door_open = true
+		Net.send_event("monster_door", []))
+
+
+## Another player entered the password.
+func net_event(event: String, _from_id: int, _args: Array) -> void:
+	if event == "monster_door":
+		_door_open = true
+		_door.unlock()
 
 
 ## Fresh start: by the fire, looking at the Shadow door. Back from a world:

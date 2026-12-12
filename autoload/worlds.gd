@@ -11,9 +11,10 @@ signal arrived(world_id: String)
 const WORLDS := {
 	"lobby": {"title": "Lobby", "scene": "res://worlds/lobby/lobby.tscn"},
 	"shadow": {"title": "Shadow", "scene": "res://worlds/shadow/shadow.tscn"},
+	"monster": {"title": "City of Life", "scene": "res://worlds/monster/monster.tscn"},
 }
 ## Order = index sent over the network (Net), so only ever append.
-const ORDER := ["lobby", "shadow"]
+const ORDER := ["lobby", "shadow", "monster"]
 
 var traveling := false
 var _from := ""

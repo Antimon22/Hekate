@@ -42,7 +42,8 @@ same time, so a world must never break or depend on another one.
 | `worlds/<id>/` | one world: `<id>.tscn` (root scene), `<id>.gd`, and all its own files | only that world |
 | `worlds/lobby/` | the start: stone island with the doors to all worlds | — |
 | `worlds/shadow/` | moonlit meadow: grass, wind, crows, beetles, meteor, fireflies, lake | — |
-| `shared/` | building blocks for any world: `shared/portal/` (the door, `Portal`), `shared/sky/` (night sky shader) | all worlds |
+| `worlds/monster/` | "City of Life": the bound god on a crumbled mountain; reached through the password door in the lobby (right of the start) | — |
+| `shared/` | building blocks for any world: `shared/portal/` (the door, `Portal`), `shared/house_door/` (door in the style of the city houses, optional password, `HouseDoor`), `shared/sky/` (night sky shader) | all worlds |
 | `player/` | the player (camera, animation, profiles' models, hands) | all worlds |
 | `art/` | assets several worlds use: characters, animations, crow, hands, orc | all worlds |
 | `shaders/include/` | shader helpers (`fx_common`, noise, night sky) | all worlds |
