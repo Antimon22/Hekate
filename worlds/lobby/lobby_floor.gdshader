@@ -12,6 +12,11 @@ uniform vec3 mortar : source_color = vec3(0.10, 0.095, 0.09);
 uniform vec3 moss_dark : source_color = vec3(0.09, 0.13, 0.035);
 uniform vec3 moss_light : source_color = vec3(0.24, 0.32, 0.08);
 uniform float moss_amount = 1.0;
+// Rings of stones between these radii (the inlays and the hole lie on them).
+// Inside hole_radius: one round stone (or nothing, where the floor has a hole).
+uniform float hole_radius = 0.8;
+uniform float ring_a = 4.0;
+uniform float ring_b = 9.0;
 uniform float outer_radius = 12.0;
 
 varying vec3 wpos;
@@ -33,13 +38,18 @@ float fbm2(vec2 p) {
 }
 
 // The ring (course) a radius falls in: x = index, y = inner, z = outer radius.
+vec3 band(float r, float r0, float r1, float first) {
+	float n = max(1.0, floor((r1 - r0) / 0.95 + 0.5));
+	float w = (r1 - r0) / n;
+	float i = clamp(floor((r - r0) / w), 0.0, n - 1.0);
+	return vec3(first + i, r0 + i * w, r0 + (i + 1.0) * w);
+}
+
 vec3 course(float r) {
-	if (r < 0.8) return vec3(0.0, 0.0, 0.8);
-	if (r < 4.0) { float w = 3.2 / 4.0; float i = floor((r - 0.8) / w); return vec3(1.0 + i, 0.8 + i * w, 0.8 + (i + 1.0) * w); }
-	if (r < 9.0) { float w = 1.0; float i = floor((r - 4.0) / w); return vec3(5.0 + i, 4.0 + i * w, 4.0 + (i + 1.0) * w); }
-	float w = (outer_radius - 9.0) / 3.0;
-	float i = min(floor((r - 9.0) / w), 2.0);
-	return vec3(10.0 + i, 9.0 + i * w, 9.0 + (i + 1.0) * w);
+	if (r < hole_radius) return vec3(0.0, 0.0, hole_radius);
+	if (r < ring_a) return band(r, hole_radius, ring_a, 1.0);
+	if (r < ring_b) return band(r, ring_a, ring_b, 20.0);
+	return band(r, ring_b, outer_radius, 40.0);
 }
 
 // Flagstone at p: x = distance to its edge (m), y = stone id, z = height.
@@ -104,9 +114,9 @@ void fragment() {
 		base *= 0.75 + 0.5 * mott;
 		float vein = smoothstep(0.02, 0.0, abs(fbm2(p * 3.0 + id * 7.0) - 0.5)) * step(0.6, fx_hash12(vec2(id, 5.0)));
 		base *= 1.0 - 0.35 * vein;
-		// walked smooth and pale along the ring between fire and doors
+		// walked smooth and pale along the ring between the inner circle and the doors
 		float r = length(p);
-		float worn = smoothstep(2.5, 4.5, r) * (1.0 - smoothstep(7.5, 9.5, r));
+		float worn = smoothstep(ring_a - 1.5, ring_a + 0.5, r) * (1.0 - smoothstep(ring_b - 1.5, ring_b + 0.5, r));
 		base = mix(base, base * 1.08 + 0.01, worn * 0.4);
 		// grime near the edges of each stone
 		base *= mix(0.82, 1.0, smoothstep(0.0, 0.06, d));
