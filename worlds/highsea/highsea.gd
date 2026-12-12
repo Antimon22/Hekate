@@ -291,7 +291,9 @@ func _lobby_door() -> void:
 	door.rotation.y = PI
 	boat.add_child(door)
 	# On the boat you never get far from it, so it is sent away by time.
-	get_tree().create_timer(5.0).timeout.connect(func() -> void:
+	var tw := create_tween() # dies with the world, unlike a SceneTree timer
+	tw.tween_interval(5.0)
+	tw.tween_callback(func() -> void:
 		if is_instance_valid(door):
 			door.sink())
 

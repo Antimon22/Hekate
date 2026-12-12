@@ -82,7 +82,7 @@ func _process(delta: float) -> void:
 	lines.append("VRAM %.0f MB" % (Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0))
 	lines.append("Wind %.2f   dir %.0f°" % [FX.wind_strength, rad_to_deg(FX.wind_dir_now.angle())])
 	var p := FX.player
-	if is_instance_valid(p):
+	if is_instance_valid(p) and p.is_inside_tree(): # not while the world changes
 		var hv := Vector2(p.velocity.x, p.velocity.z).length()
 		lines.append("Pos %.1f, %.1f, %.1f   Speed %.1f m/s" % [p.global_position.x, p.global_position.y, p.global_position.z, hv])
 	lines.append("AA %s" % AA_MODES[aa_mode])

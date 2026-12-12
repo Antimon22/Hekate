@@ -656,7 +656,7 @@ func _smoke(at: Vector3) -> void:
 	p.global_position = at + Vector3(0, 2, 0)
 	p.emitting = true
 	# Smoke keeps rising for a while, then stops.
-	get_tree().create_timer(60.0).timeout.connect(func() -> void: p.emitting = false)
+	create_tween().tween_callback(func() -> void: p.emitting = false).set_delay(60.0) # dies with the world
 
 
 func _crater(at: Vector3) -> void:
@@ -1274,7 +1274,7 @@ func _more_fire(at: Vector3) -> void:
 	col.draw_pass_1.material = m
 	add_child(col)
 	col.global_position = at + Vector3(0, 3, 0)
-	get_tree().create_timer(4.5).timeout.connect(func() -> void: col.emitting = false)
+	create_tween().tween_callback(func() -> void: col.emitting = false).set_delay(4.5) # dies with the world
 	get_tree().create_timer(10.0).timeout.connect(col.queue_free)
 	_flames(at, 5.0, 45.0, true) # the crater itself keeps burning
 	# Embers raining down all around.

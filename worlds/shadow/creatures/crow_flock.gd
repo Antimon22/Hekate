@@ -306,7 +306,9 @@ func lift_escort(target: Node3D) -> void:
 		if not is_instance_valid(c) or c.state == Crow.State.ESCORT:
 			continue
 		var slot := i
-		get_tree().create_timer(_rng.randf_range(0.0, 0.5)).timeout.connect(func() -> void:
+		var tw := create_tween() # dies with the world, unlike a SceneTree timer
+		tw.tween_interval(_rng.randf_range(0.0, 0.5))
+		tw.tween_callback(func() -> void:
 			if is_instance_valid(c) and is_instance_valid(target) and c in escort:
 				c.join_escort(target, slot, n))
 
@@ -468,7 +470,9 @@ func caw(c: Crow, delay := 0.0) -> void:
 	if _caws.is_empty() or not is_instance_valid(c):
 		return
 	if delay > 0.0:
-		get_tree().create_timer(delay).timeout.connect(func() -> void:
+		var tw := create_tween() # dies with the world, unlike a SceneTree timer
+		tw.tween_interval(delay)
+		tw.tween_callback(func() -> void:
 			if is_instance_valid(c):
 				caw(c))
 		return
