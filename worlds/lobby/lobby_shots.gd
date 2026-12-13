@@ -1,16 +1,26 @@
 extends Node
 ## --lobbyshots=<dir>: screenshots of the lobby from a few fixed cameras,
-## then the player walks down the spiral stair and back up (printed), quit.
+## then the player walks from the start straight at the shaft (through the
+## middle of an arch) and must be stopped at the rim (printed), quit.
 
 var dir := ""
 const VIEWS := [
-	["1_start", Vector3(0.0, 1.7, 8.0), Vector3(0.0, 0.5, -13.0)],
-	["2_hole", Vector3(3.0, 3.5, 9.5), Vector3(0.0, -4.0, 0.0)],
-	["3_arches", Vector3(-5.0, 1.7, 4.0), Vector3(-16.0, 4.0, -6.0)],
-	["4_overview", Vector3(0.0, 22.0, 28.0), Vector3(0.0, -2.0, 0.0)],
-	["5_lower_stair", Vector3(9.0, -4.3, 6.0), Vector3(0.0, -3.0, 0.0)],
-	["6_lower_arches", Vector3(-4.0, -4.4, -6.0), Vector3(-17.0, -3.5, -2.0)],
-	["7_floor", Vector3(2.0, 1.2, 10.5), Vector3(4.0, 0.0, 14.5)],
+	["1_start", Vector3(0.0, 1.7, 14.5), Vector3(0.0, 0.0, -13.0)],
+	["2_into_hole", Vector3(0.0, 2.2, 11.0), Vector3(0.0, -10.0, 2.0)],
+	["3_across", Vector3(-11.0, 1.7, 3.0), Vector3(6.0, -5.0, -2.0)],
+	["4_overview", Vector3(0.0, 14.0, 52.0), Vector3(0.0, -16.0, 0.0)],
+	["5_above", Vector3(0.0, 20.0, 0.5), Vector3(0.0, -40.0, 0.0)],
+	["6_doors", Vector3(4.0, 1.7, 11.0), Vector3(-14.0, 1.5, -3.0)],
+	["7_facade", Vector3(20.0, -8.0, -34.0), Vector3(0.0, -24.0, 0.0)],
+	["8_roof_up", Vector3(0.0, 1.7, 13.0), Vector3(0.0, 14.0, -2.0)],
+	["9_roof_top", Vector3(0.0, 34.0, 26.0), Vector3(0.0, 8.0, 0.0)],
+	["10_orb", Vector3(0.0, 4.5, 9.0), Vector3(0.0, 6.2, 0.0)],
+	["11_orb_far", Vector3(-6.0, 1.7, 13.5), Vector3(0.0, 6.2, 0.0)],
+	["12_turrets", Vector3(45.0, 22.0, -40.0), Vector3(0.0, 0.0, 0.0)],
+	["13_twin", Vector3(-55.0, -20.0, 30.0), Vector3(0.0, -55.0, 40.0)],
+	["14_whole", Vector3(150.0, -40.0, 120.0), Vector3(0.0, -62.0, 25.0)],
+	["15_from_rim", Vector3(0.0, 1.7, 15.5), Vector3(0.0, -40.0, 50.0)],
+	["16_gargoyle", Vector3(30.0, -18.0, -6.0), Vector3(17.0, -24.0, -7.0)],
 ]
 
 
@@ -32,40 +42,20 @@ func _ready() -> void:
 		print("[lobbyshots] %s" % v[0])
 	cam.queue_free()
 	p.process_mode = Node.PROCESS_MODE_INHERIT
-	# Walk the stair: start on the landing, steer along the spiral.
-	var lobby := get_tree().current_scene
-	var a0: float = lobby.STAIR_START
-	p.global_position = Vector3(sin(a0), 0.0, -cos(a0)) * 3.7 + Vector3.UP * 0.1
+	# Run at the shaft: the rim must hold.
+	p.global_position = Vector3(0.0, 0.05, 14.5)
 	p.velocity = Vector3.ZERO
 	p.reset_physics_interpolation()
+	p.rig.yaw = 0.0
 	await _wait(0.5)
-	print("[stair] down from %s" % p.global_position)
-	await _walk(p, 1.0, 16.0)
-	print("[stair] at the bottom: %s" % p.global_position)
-	await _walk(p, -1.0, 16.0)
-	print("[stair] back up: %s" % p.global_position)
-	get_tree().quit()
-
-
-## Walk along the spiral (way = 1 down, -1 up) at radius ~3.7 for t seconds.
-func _walk(p: Player, way: float, t: float) -> void:
 	Input.action_press("move_forward")
-	var end := Time.get_ticks_msec() + int(t * 1000.0)
-	var last := 0
-	while Time.get_ticks_msec() < end:
-		var pos := p.global_position
-		var a := atan2(pos.x, -pos.z)
-		var r := Vector2(pos.x, pos.z).length()
-		var tangent := Vector3(cos(a), 0.0, sin(a)) * way
-		var radial := Vector3(sin(a), 0.0, -cos(a))
-		var want := (tangent - radial * (r - 3.7) * 0.8).normalized()
-		p.rig.yaw = atan2(-want.x, -want.z)
-		if Time.get_ticks_msec() - last > 2000:
-			last = Time.get_ticks_msec()
-			print("[stair]   y %.2f  r %.2f" % [pos.y, r])
-		await get_tree().physics_frame
+	await _wait(4.0)
 	Input.action_release("move_forward")
 	await _wait(0.5)
+	var pos := p.global_position
+	print("[rim] after running at the shaft: r %.2f  y %.2f  (%s)" % [Vector2(pos.x, pos.z).length(), pos.y,
+		"held" if pos.y > -0.5 else "FELL"])
+	get_tree().quit()
 
 
 func _wait(s: float) -> void:

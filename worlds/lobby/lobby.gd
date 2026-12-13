@@ -1,28 +1,40 @@
 extends Node3D
-## The lobby: a round island of old flagstones floating under the stars, in
-## two storeys. Above stand the doors to the worlds, ringed by twelve mossy
-## stone arches. In the middle a round hole: a spiral stair winds down to the
-## lower hall, whose ceiling rests on a ring of twenty-four smaller arches.
+## The lobby: the top of a round stone tower floating under the stars,
+## ringed by twelve mossy stone arches, with the doors to the worlds. In the
+## middle a wide round hole looks down through seven storeys: each floor's
+## rim rests on a ring of arches standing on the floor beneath, every ring a
+## little narrower. Outside, the tower's sheer wall is a facade of blind
+## arches, storey upon storey. Only to look at: nobody can fall in.
 ## Everything but the environment, the moon and the player is built here.
 
 const RADIUS := 18.0
-const DOOR_RING := 13.0
-const INNER_RING := 8.0 ## the inner glowing inlay
-const HOLE := 4.5 ## radius of the hole in the middle of the upper floor
-const SLAB := 0.6 ## thickness of the upper floor
-const LOWER := -6.0 ## height of the lower floor
-## Both arcades stand on the outer wall, one above the other.
+const DOOR_RING := 15.8
+## The arcade of the ground floor stands on the outer wall.
 const ARCH_RING := RADIUS - 0.55
-## The spiral stair fills the hole's rim from STAIR_IN to HOLE. It starts at
-## STAIR_START (same angles as the doors: 0 = -Z) with a flat landing, then
-## winds down STAIR_SPAN to the lower floor.
-const STAIR_IN := 2.8
-const STAIR_START := PI
-const STAIR_LAND := 0.28
-const STAIR_SPAN := 4.9
-const STAIR_STEPS := 30
+const SLAB := 0.6 ## thickness of each floor
+const STOREY := 6.0 ## from one floor's top to the next one's
+const BASEMENTS := 21 ## storeys below the ground floor
+const HOLE := 9.5 ## the hole in the ground floor
+const NARROW := 0.35 ## each storey's hole this much narrower than the one above
+const GALLERY := 3.0 ## behind each ring of arches, a gallery this deep
+## The facade's arcade stands on this ring; the tower's wall comes out to the
+## middle of its arches and pillars, so they are half sunk into it.
+const FACADE_RING := RADIUS + 0.45
+const FACADE_WALL := RADIUS + 0.3
 const FLOOR_SHADER := preload("res://worlds/lobby/lobby_floor.gdshader")
 const ROCK_SHADER := preload("res://worlds/lobby/lobby_rock.gdshader")
+## Paving stones with moss (Poly Haven "Mossy Cobblestone", CC0).
+const PAVING_ALBEDO := preload("res://worlds/lobby/textures/mossy_cobblestone_diff_2k.jpg")
+const PAVING_NORMAL := preload("res://worlds/lobby/textures/mossy_cobblestone_nor_gl_2k.jpg")
+const PAVING_ARM := preload("res://worlds/lobby/textures/mossy_cobblestone_arm_2k.jpg")
+## On the ground floor's arches: the spandrels walled up flat to ROOF_WALL,
+## a low wall and a row of coping stones on that, up to ROOF_BASE, where the
+## leaded glass roof starts; it rises ROOF_RISE to its crown.
+const ROOF_WALL := 8.6
+const ROOF_BASE := 9.8
+const ROOF_RISE := 5.5
+const LEAD_SHADER := preload("res://worlds/lobby/lobby_roof_lead.gdshader")
+const GLASS_SHADER := preload("res://worlds/lobby/lobby_roof_glass.gdshader")
 ## Doors around the ring: angle (degrees, 0 = straight ahead from the start), world, glow, sealed.
 const DOORS := [
 	[0.0, "shadow", Color(0.45, 0.62, 1.0), false],
@@ -30,7 +42,14 @@ const DOORS := [
 	[95.0, "monster", Color(0.62, 0.35, 1.0), false], # password door (HouseDoor)
 ]
 const FIRE := Color(1.0, 0.55, 0.22)
-const START := Vector3(0.0, 0.05, 8.0) ## fresh start, between the hole and the wall
+## The stained glass orb floating over the hole, a wild fire inside.
+const ORB_AT := Vector3(0.0, 6.2, 0.0)
+const ORB_R := 1.5
+const ORB_BACK := preload("res://worlds/lobby/lobby_orb_back.gdshader")
+const ORB_FRONT := preload("res://worlds/lobby/lobby_orb_front.gdshader")
+const ORB_FLAME := preload("res://worlds/lobby/lobby_orb_flame.gdshader")
+## Fresh start: between the hole and the wall, looking across the hole.
+const START := Vector3(0.0, 0.05, 14.5)
 
 @onready var player: Player = $Player
 @onready var moon: DirectionalLight3D = $MoonLight
@@ -39,6 +58,10 @@ var _door: HouseDoor ## the locked door to City of Life
 ## The password was entered once: the door stays open for this run.
 static var _door_open := false
 var _t := 0.0
+var _orb: Node3D ## floats over the hole
+var _orb_glass: Node3D ## turns slowly
+var _orb_light: OmniLight3D
+var _orb_mats: Array[ShaderMaterial] = []
 
 
 func _ready() -> void:
@@ -47,24 +70,32 @@ func _ready() -> void:
 	rng.seed = 1234
 	var mat := _rock()
 	_build_floors()
-	_parapet(0.0)
-	_parapet(LOWER)
-	# above: tall arches open to the sky, a torch on every pillar
-	_arcade(0.0, 12, 3.2, 0.9, 0.72, 15, 0.0, 1, 2.35, mat, rng)
-	# below: smaller arches carrying the upper floor, a torch on every pillar
-	_arcade(LOWER, 24, 2.4, 0.8, 0.5, 11, -1.0 - LOWER, 1, 1.9, mat, rng)
-	_cornice(mat, rng)
-	_balustrade(mat, rng)
-	_stair(mat, rng)
-	# moonlight falling through the hole into the lower hall
-	var shaft := OmniLight3D.new()
-	shaft.light_color = Color(0.55, 0.65, 1.0)
-	shaft.light_energy = 0.8
-	shaft.omni_range = 11.0
-	shaft.position = Vector3(0.0, LOWER + 3.0, 0.0)
-	add_child(shaft)
-	_rubble(0.0, 8, mat, rng)
-	_rubble(LOWER, 10, mat, rng)
+	_parapet()
+	# the ground floor: tall arches on the outer wall, a torch on every pillar
+	_arcade(ARCH_RING, 0.0, 12, 3.2, 0.9, 0.72, 15, ROOF_WALL, 1, 2.35, -1.0, mat, rng)
+	_crown(mat, rng)
+	_collision_ring(HOLE, 64, 3.0, 0.4) # invisible: nobody falls in
+	_rubble(0.0, RADIUS - 1.6, RADIUS - 0.8, 8, mat, rng)
+	# below: under each hole's rim, a ring of arches carrying it
+	for k in range(1, BASEMENTS + 1):
+		var ring := _hole(k - 1) + 0.4
+		var count := maxi(8, int(round(TAU * ring / 3.1 / 2.0)) * 2) # arches about 3 m apart
+		_arcade(ring, -STOREY * k, count, 3.4, 0.8, 0.5, 11, STOREY - SLAB, 2, 2.0, -1.0, mat, rng)
+		_rubble(-STOREY * k, ring + 0.8, _outer(k) - 0.4, 4, mat, rng)
+	# moonlight pooling at the bottom
+	var pool := OmniLight3D.new()
+	pool.light_color = Color(0.55, 0.65, 1.0)
+	pool.light_energy = 0.7
+	pool.omni_range = 10.0
+	pool.position = Vector3(0.0, -BASEMENTS * STOREY + 3.5, 0.0)
+	add_child(pool)
+	_facade(rng)
+	# turrets, buttresses, gargoyles, statues, urns, the second tower and its bridges
+	var towers := preload("res://worlds/lobby/lobby_towers.gd").new()
+	towers.name = "Towers"
+	towers.lobby = self
+	add_child(towers)
+	_fire_orb()
 	for d in DOORS:
 		var a := deg_to_rad(d[0])
 		if d[1] == "monster":
@@ -121,8 +152,8 @@ func net_event(event: String, _from_id: int, _args: Array) -> void:
 		_door.unlock()
 
 
-## Fresh start: by the hole, looking across it at the Shadow door. Back from
-## a world: just in front of that world's door, stepping away from it.
+## Fresh start: by the wall, looking across the hole at the Shadow door.
+## Back from a world: just in front of that world's door, stepping away from it.
 func _place_player() -> void:
 	var from := Worlds.arrived_from()
 	var at := START
@@ -130,7 +161,7 @@ func _place_player() -> void:
 	for d in DOORS:
 		if d[1] == from and not from.is_empty():
 			var a := deg_to_rad(d[0])
-			at = _dir(a) * (DOOR_RING - 2.2) + Vector3.UP * 0.05
+			at = _dir(a) * (DOOR_RING - 1.8) + Vector3.UP * 0.05
 			yaw = -a + PI
 	player.global_position = at
 	player.reset_physics_interpolation()
@@ -145,8 +176,16 @@ func _process(delta: float) -> void:
 		var l := _torches[i]
 		var f := 0.82 + 0.1 * sin(_t * 9.0 + i * 1.7) + 0.08 * sin(_t * 23.0 + i * 4.1)
 		l.light_energy = l.get_meta("base") * f
-	# Safety: whoever falls off the island comes back to the start.
-	if player.global_position.y < -30.0:
+	# the orb: hovers, turns slowly, its fire flickers wildly
+	_orb.position = ORB_AT + Vector3(0.12 * sin(_t * 0.37), 0.18 * sin(_t * 0.61), 0.12 * cos(_t * 0.29))
+	_orb_glass.rotation = Vector3(0.18 * sin(_t * 0.13), _t * 0.12, 0.0)
+	var fl := 0.8 + 0.12 * sin(_t * 7.3) + 0.1 * sin(_t * 17.9 + 1.3) + 0.08 * sin(_t * 31.0 + 0.4)
+	_orb_light.light_energy = 6.0 * fl
+	_orb_light.light_color = FIRE.lerp(Color(1.0, 0.32, 0.12), 0.5 + 0.5 * sin(_t * 3.1))
+	for m in _orb_mats:
+		m.set_shader_parameter("fire", fl)
+	# Safety: whoever gets below the floor somehow comes back to the start.
+	if player.global_position.y < -3.0:
 		player.global_position = START + Vector3.UP * 0.5
 		player.velocity = Vector3.ZERO
 		player.reset_physics_interpolation()
@@ -170,14 +209,17 @@ func _rock(tint := 1.0, moss := 1.0, grain := 1.0) -> ShaderMaterial:
 	return m
 
 
-## Flagstones (lobby_floor.gdshader), laid in rings between these radii.
-func _flagstones(hole: float, ring_a: float, ring_b: float, moss := 1.0) -> ShaderMaterial:
+## Paving (lobby_floor.gdshader); the radii place its wear, moss and dark rim.
+func _flagstones(hole: float, ring_a: float, ring_b: float, outer: float, moss := 1.0) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = FLOOR_SHADER
+	m.set_shader_parameter("tex_albedo", PAVING_ALBEDO)
+	m.set_shader_parameter("tex_normal", PAVING_NORMAL)
+	m.set_shader_parameter("tex_arm", PAVING_ARM)
 	m.set_shader_parameter("hole_radius", hole)
 	m.set_shader_parameter("ring_a", ring_a)
 	m.set_shader_parameter("ring_b", ring_b)
-	m.set_shader_parameter("outer_radius", RADIUS - 0.45)
+	m.set_shader_parameter("outer_radius", outer)
 	m.set_shader_parameter("moss_amount", moss)
 	return m
 
@@ -192,261 +234,352 @@ func _mesh(mesh: Mesh, mat: Material, pos: Vector3, parent: Node = self) -> Mesh
 
 
 func _build_floors() -> void:
+	var walls := SurfaceTool.new()
+	walls.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bottom := -BASEMENTS * STOREY - SLAB
+	for k in BASEMENTS + 1:
+		var hole := _hole(k)
+		var outer := _outer(k)
+		var y := -STOREY * k
+		var mat: ShaderMaterial
+		if k == 0:
+			mat = _flagstones(hole, DOOR_RING - 2.5, DOOR_RING, outer - 0.45)
+		elif k < BASEMENTS:
+			mat = _flagstones(hole, _hole(k - 1), _hole(k - 1) + 1.5, outer, 1.6)
+		else:
+			mat = _flagstones(1.2, 2.0, _hole(k - 1), outer, 1.8)
+		_mesh(_ring_slab(hole, outer, y), mat, Vector3.ZERO)
+		# the wall closing the gallery round this storey (up to the floor above),
+		# or, on top, the island's outer cliff down to the rock below
+		if k == 0:
+			_tube(walls, FACADE_WALL, bottom, 0.0, 1.0)
+		else:
+			_tube(walls, outer, y, y + STOREY - SLAB, -1.0)
+	_mesh(walls.commit(), _rock(0.75, 0.8), Vector3.ZERO)
 	var body := StaticBody3D.new()
-	body.name = "Floors"
+	body.name = "Floor"
 	add_child(body)
-	# Upper floor: a ring-shaped slab round the hole.
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var segs := 160
-	for i in segs:
-		var a0 := TAU * i / segs
-		var a1 := TAU * (i + 1) / segs
-		var am := (a0 + a1) * 0.5
-		var i0 := _dir(a0) * HOLE
-		var i1 := _dir(a1) * HOLE
-		var o0 := _dir(a0) * RADIUS
-		var o1 := _dir(a1) * RADIUS
-		var dn := Vector3.DOWN * SLAB
-		_quad(st, i0, o0, o1, i1, Vector3.UP)
-		_quad(st, i0 + dn, o0 + dn, o1 + dn, i1 + dn, Vector3.DOWN)
-		_quad(st, o0, o1, o1 + dn, o0 + dn, _dir(am))
-		_quad(st, i0, i1, i1 + dn, i0 + dn, -_dir(am))
-	var slab := st.commit()
-	_mesh(slab, _flagstones(HOLE, INNER_RING, DOOR_RING), Vector3.ZERO)
 	var cs := CollisionShape3D.new()
-	cs.shape = slab.create_trimesh_shape()
+	var top := ConcavePolygonShape3D.new()
+	top.set_faces(_ring_slab(HOLE, RADIUS, 0.0).get_faces())
+	cs.shape = top
 	body.add_child(cs)
-	# Lower floor: a full disc, mossier (damp, less trodden).
-	var low := CylinderMesh.new()
-	low.top_radius = RADIUS
-	low.bottom_radius = RADIUS
-	low.height = SLAB
-	low.radial_segments = 128
-	_mesh(low, _flagstones(1.2, HOLE, 11.0, 1.5), Vector3(0.0, LOWER - SLAB * 0.5, 0.0))
-	var lcs := CollisionShape3D.new()
-	var shape := CylinderShape3D.new()
-	shape.radius = RADIUS
-	shape.height = SLAB
-	lcs.shape = shape
-	lcs.position = Vector3(0.0, LOWER - SLAB * 0.5, 0.0)
-	body.add_child(lcs)
 	# The rock it was cut from, tapering into the dark below.
 	var under := CylinderMesh.new()
-	under.top_radius = RADIUS - 0.2
+	under.top_radius = FACADE_WALL
 	under.bottom_radius = 3.5
-	under.height = 11.0
+	under.height = 10.0
 	under.radial_segments = 64
 	under.rings = 6
-	_mesh(under, _rock(0.6, 0.5, 0.35), Vector3(0.0, LOWER - SLAB - 5.5, 0.0))
-	# Inlaid rings, faintly glowing: the circle of the doors and the inner circle.
+	_mesh(under, _rock(0.6, 0.5, 0.35), Vector3(0.0, bottom - 5.0, 0.0))
+	# Inlaid ring, faintly glowing: the circle of the doors.
 	var inlay := StandardMaterial3D.new()
 	inlay.albedo_color = Color(0.1, 0.12, 0.16)
 	inlay.emission_enabled = true
 	inlay.emission = Color(0.35, 0.5, 0.9)
 	inlay.emission_energy_multiplier = 0.6
-	for r in [DOOR_RING, INNER_RING]:
-		var ring := TorusMesh.new()
-		ring.inner_radius = r - 0.06
-		ring.outer_radius = r + 0.06
-		ring.rings = 192
-		var mi := _mesh(ring, inlay, Vector3(0.0, -0.02, 0.0))
-		mi.scale = Vector3(1.0, 0.25, 1.0)
+	var ring := TorusMesh.new()
+	ring.inner_radius = DOOR_RING - 0.06
+	ring.outer_radius = DOOR_RING + 0.06
+	ring.rings = 192
+	var mi := _mesh(ring, inlay, Vector3(0.0, -0.02, 0.0))
+	mi.scale = Vector3(1.0, 0.25, 1.0)
 
 
-## A low wall round the edge at height y, solid, so nobody walks off into the void.
-func _parapet(y: float) -> void:
+## The hole in storey k (0 = ground floor); the lowest floor has none.
+static func _hole(k: int) -> float:
+	return 0.0 if k >= BASEMENTS else HOLE - NARROW * k
+
+
+## How far storey k's floor reaches: the island's edge on top; below, the
+## gallery wall behind the arches that carry the rim above.
+static func _outer(k: int) -> float:
+	return RADIUS if k == 0 else _hole(k - 1) + GALLERY
+
+
+## The tower's sheer outer wall: a blind arcade on every storey, the arches
+## in the same stone as the lobby's, with a cornice at each floor.
+func _facade(rng: RandomNumberGenerator) -> void:
+	var mat := _rock(0.9, 0.9)
+	var ledge := _rock(0.85, 1.3)
+	for k in BASEMENTS + 1:
+		_mesh(_ring_slab(RADIUS, RADIUS + 1.3, -STOREY * k, 0.32), ledge, Vector3.ZERO)
+	for k in range(1, BASEMENTS + 1):
+		# torches: every 4th pillar up top, sparser further down
+		_arcade(FACADE_RING, -STOREY * k, 24, 2.9, 0.9, 0.6, 13, STOREY, 4 if k <= 7 else 8, 2.2, 1.0, mat, rng)
+
+
+## A floor slab shaped like a ring (a disc if hole is 0), top at height y.
+func _ring_slab(hole: float, outer: float, y: float, thick := SLAB) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var segs := 160
+	var up := Vector3.UP * y
+	var dn := Vector3.UP * (y - thick)
+	for i in segs:
+		var a0 := TAU * i / segs
+		var a1 := TAU * (i + 1) / segs
+		var am := (a0 + a1) * 0.5
+		var i0 := _dir(a0) * hole
+		var i1 := _dir(a1) * hole
+		var o0 := _dir(a0) * outer
+		var o1 := _dir(a1) * outer
+		_quad(st, i0 + up, o0 + up, o1 + up, i1 + up, Vector3.UP)
+		_quad(st, i0 + dn, o0 + dn, o1 + dn, i1 + dn, Vector3.DOWN)
+		if hole > 0.0:
+			_quad(st, i0 + up, i1 + up, i1 + dn, i0 + dn, -_dir(am))
+	return st.commit()
+
+
+## A round wall at radius r from y0 to y1, facing outwards (side 1) or in (-1).
+func _tube(st: SurfaceTool, r: float, y0: float, y1: float, side: float) -> void:
+	var segs := 128
+	for i in segs:
+		var a0 := TAU * i / segs
+		var a1 := TAU * (i + 1) / segs
+		var n := _dir((a0 + a1) * 0.5) * side
+		_quad(st, _dir(a0) * r + Vector3.UP * y0, _dir(a1) * r + Vector3.UP * y0,
+			_dir(a1) * r + Vector3.UP * y1, _dir(a0) * r + Vector3.UP * y1, n)
+
+
+## A low wall round the outer edge, solid, so nobody walks off into the void.
+func _parapet() -> void:
 	var wall := TorusMesh.new()
 	wall.inner_radius = RADIUS - 0.45
 	wall.outer_radius = RADIUS
 	wall.rings = 160
-	var mi := _mesh(wall, _rock(0.85, 1.2), Vector3(0.0, y + 0.2, 0.0))
+	var mi := _mesh(wall, _rock(0.85, 1.2), Vector3(0.0, 0.2, 0.0))
 	mi.scale = Vector3(1.0, 2.2, 1.0)
+	_collision_ring(RADIUS - 0.22, 72, 1.4, 0.5)
+
+
+## A ring of box colliders (radius r, n boxes, height h, thickness t) on the floor.
+func _collision_ring(r: float, n: int, h: float, t: float) -> void:
 	var body := StaticBody3D.new()
 	add_child(body)
-	var n := 72
 	for i in n:
 		var a := TAU * i / n
 		var cs := CollisionShape3D.new()
 		var box := BoxShape3D.new()
-		box.size = Vector3(TAU * RADIUS / n + 0.1, 1.4, 0.5)
+		box.size = Vector3(TAU * r / n + 0.1, h, t)
 		cs.shape = box
-		cs.position = _dir(a) * (RADIUS - 0.22) + Vector3.UP * (y + 0.7)
+		cs.position = _dir(a) * r + Vector3.UP * h * 0.5
 		cs.rotation.y = -a
 		body.add_child(cs)
 
 
-## A ring of round stone arches on pillars standing on the wall at height y0.
+## A ring of round stone arches on pillars, at radius ring and height y0.
 ## Pillars sit between the arches; the arches are centred on angles
 ## 0, 1/count, ... of a turn (so one frames the Shadow door). fill > 0 walls
 ## up the spandrels to that height above y0 (where a floor rests on them).
-func _arcade(y0: float, count: int, pillar_h: float, pillar_w: float, depth: float, stones: int,
-		fill: float, torch_every: int, torch_h: float, mat: Material, rng: RandomNumberGenerator) -> void:
-	var body := StaticBody3D.new()
-	body.name = "Arcade"
-	add_child(body)
-	var chord := 2.0 * ARCH_RING * sin(PI / count)
+## Torches on every torch_every-th pillar, on the side facing torch_side
+## (1 = outwards, -1 = towards the middle). The ring stands round `center`;
+## all its stones go into one mesh.
+func _arcade(ring: float, y0: float, count: int, pillar_h: float, pillar_w: float, depth: float, stones: int,
+		fill: float, torch_every: int, torch_h: float, torch_side: float, mat: Material, rng: RandomNumberGenerator,
+		center := Vector3.ZERO, collide := true, parent: Node = self) -> void:
+	var body: StaticBody3D = null
+	if collide:
+		body = StaticBody3D.new()
+		body.name = "Arcade"
+		body.position = center
+		parent.add_child(body)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var chord := 2.0 * ring * sin(PI / count)
 	var spring := pillar_h + 0.25 # top of the impost block
 	var r_in := (chord - pillar_w) * 0.5
+	var arch_meshes: Array[ArrayMesh] = [] # a few variants, taken in turn
+	for v in 3:
+		arch_meshes.append(_arch_mesh(r_in, depth, 0.8, stones, rng, fill - spring))
 	for i in count:
 		# a pillar between two arches: plinth, drums, impost
 		var a := TAU * (i + 0.5) / count
 		var dir := _dir(a)
-		var pillar := Node3D.new()
-		pillar.position = dir * ARCH_RING + Vector3.UP * y0
-		pillar.rotation.y = -a
-		add_child(pillar)
-		_block(pillar, Vector3(pillar_w + 0.3, 0.35, 1.05), Vector3(0, 0.175, 0), mat, rng, 0.0)
+		var along := Vector3(cos(a), 0.0, sin(a))
+		var foot := dir * ring + Vector3.UP * y0
+		_stone(st, foot + Vector3.UP * 0.175, along, Vector3(pillar_w + 0.3, 0.35, 1.05), rng)
 		var y := 0.35
 		var n := int(round((pillar_h - 0.35) / 0.72))
 		var bh := (pillar_h - 0.35) / n
 		for k in n:
-			_block(pillar, Vector3(pillar_w, bh - 0.015, 0.8), Vector3(0, y + bh * 0.5, 0), mat, rng, 0.03)
+			var j := Vector3(rng.randf_range(-0.03, 0.03), 0.0, rng.randf_range(-0.03, 0.03))
+			_stone(st, foot + j + Vector3.UP * (y + bh * 0.5), along.rotated(Vector3.UP, rng.randf_range(-0.03, 0.03)),
+				Vector3(pillar_w * rng.randf_range(0.97, 1.03), bh - 0.015, 0.8 * rng.randf_range(0.97, 1.03)), rng)
 			y += bh
-		_block(pillar, Vector3(pillar_w + 0.25, 0.25, 1.0), Vector3(0, pillar_h + 0.125, 0), mat, rng, 0.0)
-		var cs := CollisionShape3D.new()
-		var box := BoxShape3D.new()
-		box.size = Vector3(pillar_w + 0.3, spring, 1.05)
-		cs.shape = box
-		cs.position = pillar.position + Vector3.UP * spring * 0.5
-		cs.rotation.y = -a
-		body.add_child(cs)
-		if i % torch_every == 0:
-			_sconce(dir * (ARCH_RING - 0.62) + Vector3.UP * (y0 + torch_h), -dir, 0.9)
+		_stone(st, foot + Vector3.UP * (pillar_h + 0.125), along, Vector3(pillar_w + 0.25, 0.25, 1.0), rng)
+		if body:
+			var cs := CollisionShape3D.new()
+			var box := BoxShape3D.new()
+			box.size = Vector3(pillar_w + 0.3, spring, 1.05)
+			cs.shape = box
+			cs.position = foot + Vector3.UP * spring * 0.5
+			cs.rotation.y = -a
+			body.add_child(cs)
+		if torch_every > 0 and i % torch_every == 0:
+			_sconce(center + dir * (ring + 0.62 * torch_side) + Vector3.UP * (y0 + torch_h), dir * torch_side, 0.9)
 		# the arch over the gap to the next pillar
 		var m := TAU * (i + 1) / count
-		var arch := MeshInstance3D.new()
-		arch.mesh = _arch_mesh(r_in, depth, 0.8, stones, rng, fill - spring)
-		arch.material_override = mat
-		arch.position = _dir(m) * ARCH_RING * cos(PI / count) + Vector3.UP * (y0 + spring)
-		arch.rotation.y = -m
-		add_child(arch)
+		st.append_from(arch_meshes[i % 3], 0, Transform3D(Basis(Vector3.UP, -m),
+			_dir(m) * ring * cos(PI / count) + Vector3.UP * (y0 + spring)))
+	_mesh(st.commit(), mat, center, parent)
 
 
-## Below: a course of long stones over the small arches, under the upper floor.
-func _cornice(mat: Material, rng: RandomNumberGenerator) -> void:
-	var count := 24
-	var chord := 2.0 * ARCH_RING * sin(PI / count)
-	for i in count:
-		var m := TAU * (i + 1) / count
-		# from y = -1 (where the spandrels end) up to the slab's underside
-		var at := _dir(m) * ARCH_RING * cos(PI / count) + Vector3.UP * (-1.0 - SLAB) * 0.5
-		var b := _block(self, Vector3(chord + 0.06, 1.0 - SLAB, 1.0), at, mat, rng, 0.0)
-		b.rotation.y = -m
-
-
-## A stone railing round the hole, open where the stair begins.
-func _balustrade(mat: Material, rng: RandomNumberGenerator) -> void:
-	var body := StaticBody3D.new()
-	body.name = "Balustrade"
-	add_child(body)
-	var r := HOLE + 0.2
-	var n := 36
-	for i in n:
-		var a := TAU * (i + 0.5) / n
-		var off := wrapf(a - STAIR_START, -PI, PI)
-		if off > -0.12 and off < STAIR_LAND + 0.02:
-			continue # the way onto the stair
-		var seg_len := TAU * r / n
-		var b := _block(self, Vector3(seg_len - 0.04, 0.85, 0.3), _dir(a) * r + Vector3.UP * 0.425, mat, rng, 0.0)
-		b.rotation.y = -a
-		var cap := _block(self, Vector3(seg_len + 0.02, 0.12, 0.4), _dir(a) * r + Vector3.UP * 0.91, mat, rng, 0.0)
-		cap.rotation.y = -a
-		var cs := CollisionShape3D.new()
-		var box := BoxShape3D.new()
-		box.size = Vector3(seg_len + 0.05, 1.3, 0.4)
-		cs.shape = box
-		cs.position = _dir(a) * r + Vector3.UP * 0.65
-		cs.rotation.y = -a
-		body.add_child(cs)
-
-
-## Height of the stair's walking surface at angle a (from STAIR_START on).
-func _stair_y(a: float) -> float:
-	var t := a - STAIR_START
-	if t <= STAIR_LAND:
-		return 0.0
-	return LOWER * clampf((t - STAIR_LAND) / STAIR_SPAN, 0.0, 1.0)
-
-
-## The spiral stair round the rim of the hole: a landing, then solid stone
-## steps winding down to the lower floor, with a low wall on the inner side.
-## It is walked on as a smooth ramp (the player does not climb steps).
-func _stair(mat: Material, rng: RandomNumberGenerator) -> void:
-	var wall_in := STAIR_IN + 0.28
+## On the ground floor's arches (already walled up flat): two courses of cut
+## stone and a row of coping stones jutting out, then the glass roof.
+func _crown(mat: Material, rng: RandomNumberGenerator) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	# the landing, then the steps: each a block of stone down to the floor below
-	_sector(st, STAIR_START, STAIR_START + STAIR_LAND, wall_in, HOLE - 0.02, LOWER, 0.0, rng)
-	for k in STAIR_STEPS:
-		var a0 := STAIR_START + STAIR_LAND + STAIR_SPAN * k / STAIR_STEPS
-		var a1 := STAIR_START + STAIR_LAND + STAIR_SPAN * (k + 1) / STAIR_STEPS
-		var top := _stair_y((a0 + a1) * 0.5)
-		_sector(st, a0, a1 + 0.004, wall_in, HOLE - 0.02, LOWER, top, rng)
-		# the low inner wall, stepping down with the stair
-		_sector(st, a0, a1 + 0.004, STAIR_IN, wall_in, LOWER, top + 0.8, rng)
-	_sector(st, STAIR_START, STAIR_START + STAIR_LAND, STAIR_IN, wall_in, LOWER, 0.8, rng)
+	var half := PI / 12.0
+	var course := (ROOF_BASE - 0.3 - ROOF_WALL) * 0.5
+	for i in 12:
+		var m := TAU * i / 12.0
+		var c0 := _dir(m - half) * ARCH_RING
+		var c1 := _dir(m + half) * ARCH_RING
+		_ashlar(st, c0, c1, ROOF_WALL, course, 0.8, Vector2(0.5, 1.0), rng)
+		_ashlar(st, c0, c1, ROOF_WALL + course, course, 0.8, Vector2(0.5, 1.0), rng)
+		_ashlar(st, c0, c1, ROOF_BASE - 0.3, 0.3, 1.15, Vector2(0.7, 1.1), rng)
 	_mesh(st.commit(), mat, Vector3.ZERO)
-	# collision: the ramp, the inner wall's face, and the stone's sides below
-	var faces := PackedVector3Array()
-	var segs := 96
-	var total := STAIR_LAND + STAIR_SPAN
-	for i in segs:
-		var a0 := STAIR_START + total * i / segs
-		var a1 := STAIR_START + total * (i + 1) / segs
-		var y0 := _stair_y(a0)
-		var y1 := _stair_y(a1)
-		var ramp := [_dir(a0) * wall_in + Vector3.UP * y0, _dir(a0) * HOLE + Vector3.UP * y0,
-			_dir(a1) * HOLE + Vector3.UP * y1, _dir(a1) * wall_in + Vector3.UP * y1]
-		_face4(faces, ramp)
-		for r in [wall_in, STAIR_IN, HOLE]:
-			var top0 := y0 + (1.2 if r == wall_in else 0.0)
-			var top1 := y1 + (1.2 if r == wall_in else 0.0)
-			_face4(faces, [_dir(a0) * r + Vector3.UP * LOWER, _dir(a1) * r + Vector3.UP * LOWER,
-				_dir(a1) * r + Vector3.UP * top1, _dir(a0) * r + Vector3.UP * top0])
-	# the end face at the top of the stair, down to the lower floor
-	_face4(faces, [_dir(STAIR_START) * STAIR_IN + Vector3.UP * LOWER, _dir(STAIR_START) * HOLE + Vector3.UP * LOWER,
-		_dir(STAIR_START) * HOLE, _dir(STAIR_START) * STAIR_IN])
-	var shape := ConcavePolygonShape3D.new()
-	shape.backface_collision = true
-	shape.set_faces(faces)
-	var body := StaticBody3D.new()
-	body.name = "Stair"
-	add_child(body)
-	var cs := CollisionShape3D.new()
-	cs.shape = shape
-	body.add_child(cs)
+	_glass_roof()
 
 
-func _face4(faces: PackedVector3Array, q: Array) -> void:
-	faces.append_array(PackedVector3Array([q[0], q[1], q[2], q[0], q[2], q[3]]))
+## One course of cut stones along a straight wall from a to b (plan), at height y.
+func _ashlar(st: SurfaceTool, a: Vector3, b: Vector3, y: float, h: float, depth: float,
+		len_range: Vector2, rng: RandomNumberGenerator) -> void:
+	var along := (b - a).normalized()
+	var ext := depth * 0.5 * tan(PI / 12.0) + 0.04 # close the corners over the pillars
+	var start := a - along * ext
+	var total := a.distance_to(b) + 2.0 * ext
+	var x := 0.0
+	var l := rng.randf_range(0.3, len_range.y) # the first one staggers the joints
+	while x < total - 0.01:
+		if x + l > total - len_range.x * 0.5:
+			l = total - x
+		var c := start + along * (x + l * 0.5) + Vector3.UP * (y + h * 0.5)
+		_stone(st, c, along, Vector3(l - 0.025, h - 0.02, depth + rng.randf_range(-0.03, 0.03)), rng)
+		x += l
+		l = rng.randf_range(len_range.x, len_range.y)
 
 
-## A block shaped like a slice of a ring: angles a0..a1, radii r0..r1,
-## heights y0..y1, flat-shaded, with a vertex colour of its own.
-func _sector(st: SurfaceTool, a0: float, a1: float, r0: float, r1: float, y0: float, y1: float, rng: RandomNumberGenerator) -> void:
+## A box of stone (its own vertex colour), long side along `along`.
+func _stone(st: SurfaceTool, c: Vector3, along: Vector3, size: Vector3, rng: RandomNumberGenerator) -> void:
+	var ax := along * size.x * 0.5
+	var ay := Vector3.UP * size.y * 0.5
+	var az := along.cross(Vector3.UP) * size.z * 0.5
 	st.set_color(Color(rng.randf(), 0.0, 0.0))
-	var segs := maxi(1, int(ceil((a1 - a0) / 0.12)))
-	for i in segs:
-		var b0 := lerpf(a0, a1, float(i) / segs)
-		var b1 := lerpf(a0, a1, float(i + 1) / segs)
-		var bm := (b0 + b1) * 0.5
-		var lo := Vector3.UP * y0
-		var hi := Vector3.UP * y1
-		_quad(st, _dir(b0) * r0 + hi, _dir(b0) * r1 + hi, _dir(b1) * r1 + hi, _dir(b1) * r0 + hi, Vector3.UP)
-		_quad(st, _dir(b0) * r1 + lo, _dir(b1) * r1 + lo, _dir(b1) * r1 + hi, _dir(b0) * r1 + hi, _dir(bm))
-		_quad(st, _dir(b0) * r0 + lo, _dir(b1) * r0 + lo, _dir(b1) * r0 + hi, _dir(b0) * r0 + hi, -_dir(bm))
-	var t0 := _dir(a0 - PI * 0.5) # -tangent at a0
-	var t1 := _dir(a1 + PI * 0.5)
-	_quad(st, _dir(a0) * r0 + Vector3.UP * y0, _dir(a0) * r1 + Vector3.UP * y0, _dir(a0) * r1 + Vector3.UP * y1, _dir(a0) * r0 + Vector3.UP * y1, t0)
-	_quad(st, _dir(a1) * r0 + Vector3.UP * y0, _dir(a1) * r1 + Vector3.UP * y0, _dir(a1) * r1 + Vector3.UP * y1, _dir(a1) * r0 + Vector3.UP * y1, t1)
+	for f in [[ax, ay, az], [-ax, ay, az], [ay, ax, az], [-ay, ax, az], [az, ax, ay], [-az, ax, ay]]:
+		var n: Vector3 = f[0]
+		var u: Vector3 = f[1]
+		var v: Vector3 = f[2]
+		_quad(st, c + n - u - v, c + n + u - v, c + n + u + v, c + n - u + v, n.normalized())
 
 
-## A few stones that fell long ago, by the wall at height y.
-func _rubble(y: float, count: int, mat: Material, rng: RandomNumberGenerator) -> void:
+## The roof's height over a point of the floor plan: a twelve-sided vault,
+## flat at the coping, rising to the crown.
+static func _roof_y(p: Vector3) -> float:
+	var a := atan2(p.x, -p.z)
+	var k := roundf(a / (TAU / 12.0))
+	var s := minf(Vector2(p.x, p.z).dot(Vector2(sin(k * TAU / 12.0), -cos(k * TAU / 12.0)))
+		/ (ARCH_RING * cos(PI / 12.0)), 1.0)
+	return ROOF_BASE + ROOF_RISE * (1.0 - s * s)
+
+
+static func _roof_at(p: Vector3) -> Vector3:
+	return Vector3(p.x, _roof_y(p), p.z)
+
+
+static func _roof_n(p: Vector3) -> Vector3:
+	var e := 0.05
+	var dx := _roof_y(p + Vector3(e, 0, 0)) - _roof_y(p - Vector3(e, 0, 0))
+	var dz := _roof_y(p + Vector3(0, 0, e)) - _roof_y(p - Vector3(0, 0, e))
+	return Vector3(-dx / (2.0 * e), 1.0, -dz / (2.0 * e)).normalized()
+
+
+## The leaded glass roof: clear panes (lobby_roof_glass.gdshader) held by
+## lead cames in a flower (lobby_roof_lead.gdshader, which casts the moon's
+## shadows), on iron ribs over the pillars and two iron rings.
+func _glass_roof() -> void:
+	var apothem := ARCH_RING * cos(PI / 12.0)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ns := 32
+	var nu := 12
+	for i in 12:
+		var m := TAU * i / 12.0
+		var c0 := _dir(m - PI / 12.0) * ARCH_RING
+		var c1 := _dir(m + PI / 12.0) * ARCH_RING
+		for j in ns:
+			for l in nu:
+				var s0 := float(j) / ns
+				var s1 := float(j + 1) / ns
+				var u0 := float(l) / nu
+				var u1 := float(l + 1) / nu
+				var p00 := _roof_at(c0.lerp(c1, u0) * s0)
+				var p10 := _roof_at(c0.lerp(c1, u0) * s1)
+				var p11 := _roof_at(c0.lerp(c1, u1) * s1)
+				var p01 := _roof_at(c0.lerp(c1, u1) * s0)
+				_quad(st, p00, p10, p11, p01, _roof_n(c0.lerp(c1, (u0 + u1) * 0.5) * (s0 + s1) * 0.5))
+	var mesh := st.commit()
+	var lead := ShaderMaterial.new()
+	lead.shader = LEAD_SHADER
+	lead.set_shader_parameter("apothem", apothem)
+	_mesh(mesh, lead, Vector3.ZERO)
+	var glass := ShaderMaterial.new()
+	glass.shader = GLASS_SHADER
+	glass.set_shader_parameter("apothem", apothem)
+	var gi := _mesh(mesh, glass, Vector3.ZERO)
+	gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# iron: a rib up each crease, a ring round the crown and one round the middle
+	var bars := SurfaceTool.new()
+	bars.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 12:
+		var corner := _dir(TAU * i / 12.0 + PI / 12.0) * ARCH_RING
+		var pts: Array[Vector3] = []
+		for j in range(2, 33):
+			pts.append(_roof_at(corner * (j / 32.0)))
+		_bar(bars, pts, 0.22, 0.2)
+	for r in [1.1, 10.6]:
+		var pts: Array[Vector3] = []
+		for j in 97:
+			pts.append(_roof_at(_dir(TAU * j / 96.0) * r))
+		_bar(bars, pts, 0.16, 0.14)
+	var iron := StandardMaterial3D.new()
+	iron.albedo_color = Color(0.11, 0.11, 0.12)
+	iron.metallic = 0.6
+	iron.roughness = 0.45
+	_mesh(bars.commit(), iron, Vector3.ZERO)
+	# the boss at the crown
+	var boss := SphereMesh.new()
+	boss.radius = 0.5
+	boss.height = 0.5
+	_mesh(boss, iron, Vector3(0.0, ROOF_BASE + ROOF_RISE, 0.0))
+
+
+## A flat iron bar lying on the roof along the points.
+func _bar(st: SurfaceTool, pts: Array[Vector3], w: float, h: float) -> void:
+	for i in pts.size() - 1:
+		var t := (pts[i + 1] - pts[i]).normalized()
+		var p0 := pts[i] - t * 0.03
+		var p1 := pts[i + 1] + t * 0.03
+		var n := _roof_n((p0 + p1) * 0.5)
+		var side := t.cross(n).normalized() * w * 0.5
+		var up := n * h
+		var lift := n * 0.02
+		var a0 := p0 - side + lift
+		var b0 := p0 + side + lift
+		var a1 := p1 - side + lift
+		var b1 := p1 + side + lift
+		_quad(st, a0 + up, b0 + up, b1 + up, a1 + up, n)
+		_quad(st, a0, a1, a1 + up, a0 + up, -side)
+		_quad(st, b0, b1, b1 + up, b0 + up, side)
+		_quad(st, a0, b0, b1, a1, -n)
+
+
+## A few stones that fell long ago, between radii r0 and r1 at height y.
+func _rubble(y: float, r0: float, r1: float, count: int, mat: Material, rng: RandomNumberGenerator) -> void:
 	for k in count:
 		var a := rng.randf() * TAU
-		var r := rng.randf_range(RADIUS - 1.6, RADIUS - 0.8)
+		var r := rng.randf_range(r0, r1)
 		var s := rng.randf_range(0.18, 0.4)
 		var b := _block(self, Vector3(s * 1.4, s, s), _dir(a) * r + Vector3.UP * (y + s * 0.35), mat, rng, 0.0)
 		b.rotation = Vector3(rng.randf_range(-0.3, 0.3), rng.randf() * TAU, rng.randf_range(-0.3, 0.3))
@@ -515,6 +648,131 @@ func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: V
 		for v in t:
 			st.set_normal(n)
 			st.add_vertex(v)
+
+
+## The stained glass orb: two shells of the same sphere, the far side drawn
+## first, then the fire, then the near side (render_priority), so the flames
+## show through the coloured panes. A flickering light inside.
+func _fire_orb() -> void:
+	_orb = Node3D.new()
+	_orb.name = "FireOrb"
+	_orb.position = ORB_AT
+	add_child(_orb)
+	_orb_glass = Node3D.new()
+	_orb.add_child(_orb_glass)
+	var sphere := SphereMesh.new()
+	sphere.radius = ORB_R
+	sphere.height = ORB_R * 2.0
+	sphere.radial_segments = 96
+	sphere.rings = 48
+	for i in 2:
+		var m := ShaderMaterial.new()
+		m.shader = ORB_BACK if i == 0 else ORB_FRONT
+		m.render_priority = -1 if i == 0 else 1
+		_orb_mats.append(m)
+		var mi := _mesh(sphere, m, Vector3.ZERO, _orb_glass)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# iron caps at the poles, where it was blown and closed
+	var iron := StandardMaterial3D.new()
+	iron.albedo_color = Color(0.1, 0.09, 0.09)
+	iron.metallic = 0.6
+	iron.roughness = 0.5
+	for y in [-1.0, 1.0]:
+		var cap := CylinderMesh.new()
+		cap.top_radius = 0.3 if y > 0 else 0.36
+		cap.bottom_radius = 0.36 if y > 0 else 0.3
+		cap.height = 0.14
+		var ci := _mesh(cap, iron, Vector3.UP * y * (ORB_R - 0.05), _orb_glass)
+		ci.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_wild_fire(_orb)
+	_orb_light = OmniLight3D.new()
+	_orb_light.light_color = FIRE
+	_orb_light.light_energy = 3.2
+	_orb_light.omni_range = 24.0
+	_orb_light.omni_attenuation = 1.3
+	_orb_light.shadow_enabled = true
+	_orb.add_child(_orb_light)
+
+
+## The fire in the orb: a tall flame (lobby_orb_flame.gdshader, a wide
+## orange one and a hot core before it, each flickering on its own), small
+## flames dancing at its foot, embers whirling.
+func _wild_fire(parent: Node3D) -> void:
+	for i in 2:
+		var quad := QuadMesh.new()
+		quad.size = Vector2(1.5, 2.3) if i == 0 else Vector2(0.95, 1.6)
+		var m := ShaderMaterial.new()
+		m.shader = ORB_FLAME
+		m.set_shader_parameter("seed", 0.0 if i == 0 else 3.7)
+		m.set_shader_parameter("strength", 2.4 if i == 0 else 3.6)
+		_orb_mats.append(m)
+		var q := _mesh(quad, m, Vector3(0.0, -0.95 + quad.size.y * 0.5, 0.0), parent)
+		q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		q.sorting_offset = 0.01 * i # the core in front of the wide flame
+	for kind in 2: # 0: little flames at the foot, 1: embers
+		var flames := kind == 0
+		var p := GPUParticles3D.new()
+		p.amount = 36 if flames else 60
+		p.lifetime = 0.4 if flames else 1.3
+		p.local_coords = true
+		p.position = Vector3.DOWN * (0.85 if flames else 0.3)
+		var pm := ParticleProcessMaterial.new()
+		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+		pm.emission_sphere_radius = 0.3 if flames else 0.6
+		pm.direction = Vector3.UP
+		pm.spread = 25.0 if flames else 180.0
+		pm.initial_velocity_min = 0.4 if flames else 0.2
+		pm.initial_velocity_max = 1.0 if flames else 0.7
+		pm.gravity = Vector3(0.0, 1.5 if flames else 0.0, 0.0)
+		pm.damping_min = 0.0 if flames else 0.3
+		pm.damping_max = 0.0 if flames else 0.6
+		pm.turbulence_enabled = true
+		pm.turbulence_noise_strength = 2.0
+		pm.turbulence_noise_scale = 1.2
+		pm.turbulence_noise_speed = Vector3(0.0, 1.5, 0.0)
+		pm.turbulence_influence_min = 0.15 if flames else 0.4
+		pm.turbulence_influence_max = 0.35 if flames else 0.8
+		pm.scale_min = 0.6 if flames else 0.5
+		pm.scale_max = 1.4 if flames else 1.0
+		var curve := CurveTexture.new()
+		var c := Curve.new()
+		if flames:
+			c.add_point(Vector2(0.0, 0.5))
+			c.add_point(Vector2(0.2, 1.0))
+			c.add_point(Vector2(1.0, 0.0))
+		else:
+			c.add_point(Vector2(0.0, 1.0))
+			c.add_point(Vector2(1.0, 0.2))
+		curve.curve = c
+		pm.scale_curve = curve
+		var ramp := GradientTexture1D.new()
+		var g := Gradient.new()
+		if flames:
+			g.set_color(0, Color(1.0, 0.95, 0.7, 1.0))
+			g.set_color(1, Color(0.3, 0.04, 0.01, 0.0))
+			g.add_point(0.25, Color(1.0, 0.6, 0.15, 0.95))
+			g.add_point(0.6, Color(0.9, 0.22, 0.04, 0.7))
+		else:
+			g.set_color(0, Color(1.0, 0.8, 0.4, 1.0))
+			g.set_color(1, Color(1.0, 0.25, 0.05, 0.0))
+		ramp.gradient = g
+		pm.color_ramp = ramp
+		p.process_material = pm
+		var quad := QuadMesh.new()
+		quad.size = Vector2.ONE * (0.3 if flames else 0.05)
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		mat.vertex_color_use_as_albedo = true
+		mat.albedo_texture = _soft_dot()
+		mat.albedo_color = Color(0.9, 0.9, 0.9) if flames else Color(3.0, 3.0, 3.0)
+		quad.material = mat
+		p.draw_pass_1 = quad
+		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		p.visibility_aabb = AABB(Vector3(-2, -2, -2), Vector3(4, 4, 4))
+		parent.add_child(p)
 
 
 ## A torch on an iron arm, fixed to the inner face of a pillar (out = into the lobby).

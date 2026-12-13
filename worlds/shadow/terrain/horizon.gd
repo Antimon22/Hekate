@@ -33,6 +33,14 @@ extends Node3D
 @export var peak_distance := 6000.0
 @export var peak_radius := 1900.0 ## foot of the peak
 @export_range(-1.0, 1.0) var peak_offset := -0.12 ## along the arc, -1..1
+## A chain of separate mountains in front of the high peak: rows of peaks,
+## small in the nearest row, higher in each row behind (distance from the
+## centre, m, and summit height, m). Empty = none.
+@export var chain_rows: Array[Vector2] = [
+	Vector2(2650.0, 420.0), Vector2(3150.0, 600.0), Vector2(3700.0, 830.0), Vector2(4250.0, 1100.0),
+]
+@export var chain_width := 5400.0 ## how wide each row is (m, across the view)
+@export var chain_peaks := 5 ## peaks per row
 @export_group("")
 
 
@@ -71,6 +79,8 @@ func _ready() -> void:
 		mtn_mat.set_shader_parameter("haze_density", 0.00035)
 		mtn_mat.set_shader_parameter("haze_max", 0.72)
 		_build_mountains(mtn_mat)
+		if not chain_rows.is_empty():
+			_build_chain(mtn_mat)
 
 
 func _height(L: Dictionary, noise: FastNoiseLite, a: float, r: float) -> float:
@@ -213,3 +223,80 @@ func _mountain_height(ridges: FastNoiseLite, t: float, a: float, r: float) -> fl
 	var cone := pow(maxf(1.0 - d, 0.0), 1.6)
 	h += peak_height * cone * (0.8 + 0.2 * n)
 	return lerpf(-60.0, h, smoothstep(0.0, 0.08, u) * smoothstep(1.0, 0.9, u))
+
+
+# --- Chain in front of the high peak ---------------------------------------------
+
+## The summits of the chain: [position (x, z), height, foot radius], laid out
+## in rows across the line of sight to the high peak, each row higher.
+func _chain_summits() -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = noise_seed + 777
+	var pa := mountain_azimuth + peak_offset * mountain_span * 0.5
+	var fwd := Vector2(-sin(pa), -cos(pa))
+	var side := Vector2(-fwd.y, fwd.x)
+	var out := []
+	for ri in chain_rows.size():
+		var row: Vector2 = chain_rows[ri]
+		var n := chain_peaks + (ri % 2) # stagger rows so peaks do not line up
+		for i in n:
+			var s := (float(i) + 0.5) / n * 2.0 - 1.0 + rng.randf_range(-0.12, 0.12)
+			var lateral := s * chain_width * 0.5
+			var depth := row.x + rng.randf_range(-120.0, 120.0)
+			# Peaks toward the ends of a row stay lower: the row bows down at its ends.
+			var h := row.y * rng.randf_range(0.75, 1.15) * lerpf(1.0, 0.65, absf(s))
+			out.append([fwd * depth + side * lateral, h, h * rng.randf_range(1.9, 2.5)])
+	return out
+
+
+func _build_chain(mat: Material) -> void:
+	var crags := FastNoiseLite.new()
+	crags.seed = noise_seed + 555
+	crags.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	crags.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	crags.fractal_octaves = 5
+	crags.fractal_gain = 0.5
+	crags.frequency = 0.0016
+	var summits := _chain_summits()
+	var pa := mountain_azimuth + peak_offset * mountain_span * 0.5
+	var r_near := chain_rows[0].x - 900.0
+	var r_far := chain_rows[chain_rows.size() - 1].x + 1300.0
+	# Arc wide enough for the whole width at the nearest row.
+	var half := atan2(chain_width * 0.5 + 2000.0, r_near)
+	var segs := 400
+	var radial := 110
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rows: Array[PackedVector3Array] = []
+	for ai in segs + 1:
+		var a := pa + (float(ai) / segs * 2.0 - 1.0) * half
+		var dir := Vector2(-sin(a), -cos(a))
+		var row := PackedVector3Array()
+		for ri in radial + 1:
+			var r := lerpf(r_near, r_far, float(ri) / radial)
+			var p := dir * r
+			row.append(Vector3(p.x, _chain_height(crags, summits, p), p.y))
+		rows.append(row)
+	for ai in segs:
+		var r0 := rows[ai]
+		var r1 := rows[ai + 1]
+		for ri in radial:
+			st.add_vertex(r0[ri]); st.add_vertex(r1[ri]); st.add_vertex(r1[ri + 1])
+			st.add_vertex(r0[ri]); st.add_vertex(r1[ri + 1]); st.add_vertex(r0[ri + 1])
+	st.generate_normals()
+	_add_mesh("MountainChain", st.commit(), mat)
+
+
+func _chain_height(crags: FastNoiseLite, summits: Array, p: Vector2) -> float:
+	var n := crags.get_noise_2d(p.x, p.y) * 0.5 + 0.5
+	var h := -80.0 # sunk below the hills where no mountain stands
+	for sm in summits:
+		var d: float = p.distance_to(sm[0]) / sm[2]
+		if d >= 1.0:
+			continue
+		# Steep near the top, long spurs at the foot; ridged noise cuts gullies.
+		var cone := pow(1.0 - d, 1.7)
+		var m: float = sm[1] * cone * (0.5 + 0.8 * n) - 80.0 * (1.0 - cone)
+		# Neighbouring mountains join in saddles a little above either slope.
+		h = maxf(h, m) + 0.08 * maxf(0.0, minf(h, m) + 40.0) * cone
+	return h
