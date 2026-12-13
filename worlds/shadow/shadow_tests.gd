@@ -864,7 +864,7 @@ func _run_crows(dir: String) -> void:
 	print("  states: ", flock.crows.map(func(c: Crow) -> String: return Crow.State.keys()[c.state]))
 	# The player steps up to the rock: the crows there take off.
 	p.global_position = top - side * 6.0
-	p.global_position.y = flock.terrain.get_height(p.global_position.x, p.global_position.z) + 0.1
+	p.global_position.y = flock.ground(p.global_position.x, p.global_position.z, p.global_position.y) + 0.1
 	p.reset_physics_interpolation()
 	var t0 := Time.get_ticks_msec()
 	for mk in [[0.4, "b_takeoff"], [0.9, "c_takeoff"], [1.6, "d_climb"]]:
@@ -971,7 +971,7 @@ func _run_bird(dir: String) -> void:
 	var world := get_tree().current_scene
 	var flock: CrowFlock = world.get_node("Crows")
 	var bird: BirdCam = world.get_node("BirdCam")
-	world.toggle_bird()
+	FX.player.crow_form.toggle()
 	var steps := [
 		[2.0, "a_takeoff", "", Vector2.ZERO],
 		[3.0, "b_forward", "move_forward", Vector2.ZERO],
@@ -994,14 +994,12 @@ func _run_bird(dir: String) -> void:
 				var d := c.global_position.distance_to(bird.global_position)
 				dmin = minf(dmin, d)
 				dmax = maxf(dmax, d)
-				var g := flock.terrain.get_height(c.global_position.x, c.global_position.z)
-				if flock.terrain.lake_enabled:
-					g = maxf(g, flock.terrain.water_level)
+				var g := flock.ground(c.global_position.x, c.global_position.z, c.global_position.y)
 				low = minf(low, c.global_position.y - g)
 		_shot(dir, "47_bird_" + st[1])
 		var fl: Dictionary = flock.flow_for(bird.global_position)
 		print("  %s  flock %.1f m/s  speed %.1f m/s  height %.1f m  crows %.1f-%.1f m away  lowest %.1f m over ground  %d fps  cpu %.1f ms" % [st[1], (fl.vel as Vector3).length() if not fl.is_empty() else 0.0, bird.velocity.length(),
-			bird.global_position.y - flock.terrain.get_height(bird.global_position.x, bird.global_position.z), dmin, dmax, low, Engine.get_frames_per_second(), Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0])
+			bird.global_position.y - flock.ground(bird.global_position.x, bird.global_position.z, bird.global_position.y), dmin, dmax, low, Engine.get_frames_per_second(), Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0])
 		if st[2] != "":
 			Input.action_release(st[2])
 	bird.steer = Vector2.ZERO
@@ -1026,7 +1024,7 @@ func _run_bird(dir: String) -> void:
 		_shot(dir, "47_bird_f_close_%s" % ("above" if k == 0 else "below"))
 	out.queue_free()
 	bird.cam.make_current()
-	world.toggle_bird()
+	FX.player.crow_form.toggle()
 	await get_tree().create_timer(5.0).timeout
 	_shot(dir, "47_bird_g_back")
 	var states := {}
@@ -1063,7 +1061,7 @@ func _run_birdland(dir: String) -> void:
 	var world := get_tree().current_scene
 	var flock: CrowFlock = world.get_node("Crows")
 	var bird: BirdCam = world.get_node("BirdCam")
-	world.toggle_bird()
+	FX.player.crow_form.toggle()
 	await get_tree().create_timer(2.0).timeout
 	# The biggest outcrop near the start, for a view over the grass.
 	var top: Vector3 = flock.perches[0].center
@@ -1147,7 +1145,7 @@ func _run_transform(dir: String) -> void:
 	cam.make_current()
 	await _frames(3)
 	_shot(dir, "49_transform_0_before")
-	world.toggle_bird()
+	FX.player.crow_form.toggle()
 	cam.make_current() # keep watching from the side
 	var t0 := Time.get_ticks_msec()
 	for mk in [[0.12, "1"], [0.35, "2"], [0.7, "3"], [1.3, "4"], [2.5, "5"]]:

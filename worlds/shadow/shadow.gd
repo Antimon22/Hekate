@@ -31,7 +31,7 @@ extends Node3D
 var _swarm: BeetleSwarm
 var _crows: CrowFlock
 var fireflies: FireflySwarm
-var _bird: BirdCam
+var _rocks: RockField
 
 
 func _ready() -> void:
@@ -85,18 +85,7 @@ func _ready() -> void:
 	var m := FX.moon_dir()
 	rocks.look_dir = Vector3(m.x, 0.0, m.z).normalized()
 	add_child(rocks)
-	_crows = CrowFlock.new()
-	_crows.name = "Crows"
-	_crows.terrain = terrain
-	_crows.rocks = rocks
-	add_child(_crows)
-	_bird = BirdCam.new()
-	_bird.name = "BirdCam"
-	_bird.terrain = terrain
-	_bird.flock = _crows
-	add_child(_bird)
-	_bird.landed.connect(func(at: Vector3) -> void: _crows.land_escort(at, _bird))
-	_bird.took_off.connect(func() -> void: _crows.lift_escort(_bird))
+	_rocks = rocks
 	_make_swarm()
 	# Groups of fireflies drift over the field now and then (needs the beetle poses).
 	fireflies = FireflySwarm.new()
@@ -112,11 +101,6 @@ func _ready() -> void:
 	var tests := preload("res://worlds/shadow/shadow_tests.gd").new()
 	tests.name = "ShadowTests"
 	add_child(tests)
-	Net.peer_left.connect(_drop_remote_bird)
-	# A profile without the crow form: back on foot first.
-	Profiles.changed.connect(func(p) -> void:
-		if _bird.active and not p.can_bird:
-			toggle_bird())
 
 
 
@@ -151,8 +135,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		launch_meteor()
 	elif event.is_action_pressed("beetles"):
 		spawn_beetles()
-	elif event.is_action_pressed("bird"):
-		toggle_bird()
 	elif event.is_action_pressed("crow"):
 		spawn_crow()
 
@@ -193,28 +175,58 @@ func _pour_beetles(at: Vector3, s: int) -> void:
 	randomize()
 
 
-## Key 1: the player comes apart into CrowFlock.escort_count (200) crows, plus CrowFlock.sky_birds (800) drawn on the GPU, that burst out of the body
-## and wheel around you as you fly on as a bird (BirdCam). Again: back in
-## the player (it reappears), and the crows scatter to the rocks or fly off.
-func toggle_bird() -> void:
-	if not _bird.active and not Profiles.profile().can_bird:
-		Profiles.show_toast("%s kann sich nicht verwandeln" % Profiles.profile().title)
-		return
-	Net.send_event("bird", [not _bird.active])
-	Net.local_bird = null if _bird.active else _bird
-	if _bird.active:
-		_bird.exit()
-		_crows.release_escort()
-		_set_player_active(true)
-		player.visible = true # body and first-person hands, shadows too
-		_grass_shadows(true)
-		player.rig.cam.make_current()
-	else:
-		_set_player_active(false)
-		_bird.enter(player.rig.cam)
-		player.visible = false # nothing of the player stays: no body, no hands, no shadow
-		_grass_shadows(false)
-		_crows.spawn_escort(_bird, -1, player.global_position)
+# ------------------------------------------------------------ crow form ----
+# Key 1 belongs to the player (CrowForm); these hooks tell its crows about
+# Shadow: the terrain and the lake, the rocks to perch on, the 1.6 m grass.
+
+## The crow form's flock is made: Shadow's own crows live in it too (F4,
+## and nine on the rock outcrops).
+func crow_flock_ready(flock: CrowFlock) -> void:
+	_crows = flock
+	flock.count = 9
+
+
+func crow_ground(x: float, z: float) -> float:
+	var y := terrain.get_height(x, z)
+	return maxf(y, terrain.water_level) if terrain.lake_enabled else y
+
+
+func crow_area() -> Dictionary:
+	return {"center": Vector3.ZERO, "radius": terrain.size_m * 0.5 - 20.0}
+
+
+## Only on the rocks, and only above the grass (down in it they would vanish).
+func crow_can_perch(hit: Dictionary) -> bool:
+	if not (hit.collider is Node and (hit.collider as Node).get_parent() == _rocks):
+		return false
+	var p: Vector3 = hit.position
+	return (hit.normal as Vector3).y >= 0.45 and p.y - terrain.get_height(p.x, p.z) >= 0.6
+
+
+## The rocks within `radius` of `at`, nearest first: where to look for spots.
+func crow_perch_areas(at: Vector3, radius: float) -> Array:
+	var near: Array = []
+	for r in _rocks.rocks:
+		var p: Vector3 = r.pos
+		if Vector2(p.x - at.x, p.z - at.z).length() < radius + float(r.radius):
+			near.append(r)
+	near.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return (a.pos as Vector3).distance_squared_to(at) < (b.pos as Vector3).distance_squared_to(at))
+	return near
+
+
+func crow_perches() -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7717
+	return CrowPerches.find(get_world_3d().direct_space_state, _rocks, terrain, rng)
+
+
+func crow_grass_height() -> float:
+	return 1.6
+
+
+func crow_form_changed(flying: bool) -> void:
+	_grass_shadows(not flying)
 
 
 ## Grass and flower shadows near the camera: off while flying (from above
@@ -223,16 +235,6 @@ func _grass_shadows(on: bool) -> void:
 	for n in find_children("*", "Node3D", true, false):
 		if n is GrassField:
 			(n as GrassField).set_shadows(on)
-
-
-## The player stands still (and ignores the keys) while you fly.
-func _set_player_active(on: bool) -> void:
-	if not on:
-		player.velocity = Vector3.ZERO
-		player.is_sprinting = false
-	player.set_physics_process(on)
-	player.rig.set_process(on)
-	player.rig.set_process_unhandled_input(on)
 
 
 ## F4: a crow bursts up out of the grass a few metres in front of the player
@@ -308,31 +310,6 @@ func _start_yaw() -> float:
 
 # ------------------------------------------------------------------ co-op ----
 
-## Crows around another player who flies as a bird (key 1 in their game).
-@export var remote_bird_crows := 40
-var _remote_birds := {} # peer id -> {"proxy": RemoteBird, "crows": Array[Crow]}
-
-
-## Stand-in for another player's BirdCam: the crows circle it (Crow.escort
-## reads its position and velocity), and it follows the positions that
-## player's game sends, carried forward a little like a puppet.
-class RemoteBird extends Node3D:
-	var velocity := Vector3.ZERO
-	var eye_height := 0.3
-	var _net_pos := Vector3.ZERO
-	var _age := 0.0
-
-	func receive(pos: Vector3, vel: Vector3) -> void:
-		_net_pos = pos
-		velocity = vel
-		_age = 0.0
-
-	func _process(delta: float) -> void:
-		_age += delta
-		var ahead := _net_pos + velocity * minf(_age, 0.15)
-		global_position = global_position.lerp(ahead, 1.0 - exp(-10.0 * delta))
-
-
 ## Another game did something everyone should see (Net.send_event).
 func net_event(event: String, from_id: int, args: Array) -> void:
 	match event:
@@ -350,65 +327,6 @@ func net_event(event: String, from_id: int, args: Array) -> void:
 			_pour_beetles(args[0], args[1])
 		"crow":
 			_crows.spawn(args[0])
-		"bird":
-			if args[0]:
-				var pup := Net.get_puppet(from_id)
-				var at := pup.global_position if pup else player.global_position
-				_remote_bird(from_id, at + Vector3.UP * 1.4, at)
-			else:
-				_drop_remote_bird(from_id)
-
-
-## Where another player's bird is now (about 20 times a second while they fly).
-func net_bird(from_id: int, pos: Vector3, vel: Vector3) -> void:
-	var rb: Dictionary = _remote_birds.get(from_id, {})
-	if rb.is_empty():
-		rb = _remote_bird(from_id, pos, null) # joined while they were already flying
-	(rb.proxy as RemoteBird).receive(pos, vel)
-
-
-## Crows burst out of the other player's body (burst_from) or just appear
-## around their bird, and circle it until they land as a person again.
-func _remote_bird(id: int, at: Vector3, burst_from: Variant) -> Dictionary:
-	_drop_remote_bird(id)
-	var proxy := RemoteBird.new()
-	proxy.name = "RemoteBird_%d" % id
-	add_child(proxy)
-	proxy.global_position = at
-	proxy.receive(at, Vector3.ZERO)
-	var crows: Array[Crow] = []
-	for i in remote_bird_crows:
-		var c := Crow.new()
-		c.name = "RemoteCrow%d_%d" % [id, i]
-		c.flock = _crows
-		c.perch = -1
-		_crows.add_child(c, true)
-		var p := at + Vector3(randf_range(-3.0, 3.0), randf_range(-1.0, 2.0), randf_range(-3.0, 3.0))
-		if burst_from is Vector3:
-			p = (burst_from as Vector3) + Vector3(randf_range(-0.2, 0.2), randf_range(0.8, 1.7), randf_range(-0.2, 0.2))
-		c.global_position = p
-		_crows.crows.append(c)
-		c.join_escort(proxy, i, remote_bird_crows)
-		c.group = -1 # their own orbit round this bird, not our flock's groups
-		if burst_from is Vector3:
-			var out := Vector3(randf_range(-1.0, 1.0), 0.0, randf_range(-1.0, 1.0)).normalized()
-			c.burst((out + Vector3.UP * randf_range(0.6, 2.2)).normalized() * randf_range(6.0, 15.0))
-		crows.append(c)
-	var rb := {"proxy": proxy, "crows": crows}
-	_remote_birds[id] = rb
-	return rb
-
-
-## They are back on foot (or gone): their crows fly off and the stand-in goes.
-func _drop_remote_bird(id: int) -> void:
-	var rb: Dictionary = _remote_birds.get(id, {})
-	if rb.is_empty():
-		return
-	for c: Crow in rb.crows:
-		if is_instance_valid(c):
-			c.release(true)
-	(rb.proxy as Node).queue_free()
-	_remote_birds.erase(id)
 
 
 ## Joined on top of another player (everyone starts on the same hill, facing

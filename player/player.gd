@@ -41,6 +41,8 @@ var _rising_from_jump := false
 ## Another player's puppet (see Net): no input, no camera; it only follows
 ## the state that player's game sends (apply_remote). Set before add_child.
 var is_remote := false
+## Key 1: turn into crows and fly (local player only; null on a puppet).
+var crow_form: CrowForm
 var _remote_floor := true
 var _net_have := false
 var _net_pos := Vector3.ZERO
@@ -62,6 +64,10 @@ func _ready() -> void:
 		collision_layer = 0 # nothing here should mistake it for the local player
 	else:
 		set_process(false)
+		# Key 1: the crow form goes with the character into every world.
+		crow_form = CrowForm.new()
+		crow_form.name = "CrowForm"
+		add_child(crow_form)
 		apply_profile(Profiles.current)
 		Profiles.changed.connect(func(_p) -> void: apply_profile(Profiles.current))
 

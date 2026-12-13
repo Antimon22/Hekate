@@ -31,7 +31,7 @@ var status := "Offline"
 ## A text field has keyboard focus: the player ignores its movement keys.
 var typing := false
 var last_address := ""
-## Set by the world while this player flies as a bird: its
+## Set by the player's CrowForm while it flies as a bird: its
 ## position goes out too, so the others see a flock of crows there.
 var local_bird: Node3D
 
@@ -202,6 +202,11 @@ func send_event(event: String, args: Array = []) -> void:
 @rpc("any_peer", "call_remote", "reliable")
 func _event(event: String, args: Array) -> void:
 	print("[net] event %s from %d" % [event, multiplayer.get_remote_sender_id()])
+	if event == "bird": # the crow form belongs to the player, in every world
+		var form := _crow_form()
+		if form and same_world(multiplayer.get_remote_sender_id()):
+			form.net_bird_event(multiplayer.get_remote_sender_id(), args[0])
+		return
 	var scene := get_tree().current_scene
 	if scene and scene.has_method("net_event") and same_world(multiplayer.get_remote_sender_id()):
 		scene.net_event(event, multiplayer.get_remote_sender_id(), args)
@@ -209,9 +214,15 @@ func _event(event: String, args: Array) -> void:
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func _bird_state(pos: Vector3, vel: Vector3) -> void:
-	var scene := get_tree().current_scene
-	if scene and scene.has_method("net_bird") and same_world(multiplayer.get_remote_sender_id()):
-		scene.net_bird(multiplayer.get_remote_sender_id(), pos, vel)
+	var form := _crow_form()
+	if form and same_world(multiplayer.get_remote_sender_id()):
+		form.net_bird(multiplayer.get_remote_sender_id(), pos, vel)
+
+
+## This game's player's crow form (key 1), if there is a player.
+func _crow_form() -> CrowForm:
+	var p := FX.player as Player
+	return p.crow_form if is_instance_valid(p) and is_instance_valid(p.crow_form) else null
 
 
 ## Host -> a new player: the wind as it blows here (FX.wind_state).
@@ -466,8 +477,8 @@ func _run_test(seconds: float) -> void:
 					Vector2(pup.velocity.x, pup.velocity.z).length(), flags_text(pup.net_flags())]
 		var scene := get_tree().current_scene
 		line += " | wind %.3f" % FX.wind_strength
-		var rb_any: Variant = scene.get("_remote_birds") if scene else null # Shadow only
-		var rbs: Dictionary = rb_any if rb_any is Dictionary else {}
+		var form := _crow_form()
+		var rbs: Dictionary = form.remote_birds() if form else {}
 		for id in rbs:
 			var rb: Dictionary = rbs[id]
 			var flying: int = rb.crows.filter(func(c: Variant) -> bool: return is_instance_valid(c)).size()
@@ -479,9 +490,10 @@ func _run_test(seconds: float) -> void:
 				3: scene.spawn_beetles()
 				4: scene.launch_meteor()
 				5: scene.spawn_crow()
-				6: scene.toggle_bird()
+				6, 11:
+					if _crow_form():
+						_crow_form().toggle()
 				7: Input.action_press("move_forward") # fly on a bit
-				11: scene.toggle_bird()
 		if _args.has("netshot") and not _puppets.is_empty():
 			var img := get_viewport().get_texture().get_image()
 			img.save_png("%s/net_%02d.png" % [_args["netshot"], int(t)])

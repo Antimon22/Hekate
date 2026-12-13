@@ -27,7 +27,8 @@ same time, so a world must never break or depend on another one.
   world's classes or nodes (e.g. no `Terrain`, `CrowFlock` in an autoload).
   Shared code talks to the current world through optional methods that the
   world may implement, always checked with `has_method`:
-  `net_event(event, sender, args)`, `net_bird(id, pos, vel)`, `make_room(pos)`.
+  `net_event(event, sender, args)`, `make_room(pos)`, and the crow form's
+  `crow_*` hooks (below).
 - **Test tools belong to their world**: a world adds its own test node in
   `_ready` (see `worlds/shadow/shadow.gd` → `shadow_tests.gd`). Start a world
   directly with `-- --world=<id>`.
@@ -41,11 +42,11 @@ same time, so a world must never break or depend on another one.
 |---|---|---|
 | `worlds/<id>/` | one world: `<id>.tscn` (root scene), `<id>.gd`, and all its own files | only that world |
 | `worlds/lobby/` | the start: two-storey stone island (radius 18) with the doors to all worlds; mossy flagstones (`lobby_floor.gdshader`), twelve stone arches round the top, a hole in the middle with a spiral stair (walked as a smooth ramp) down to a lower hall on twenty-four arches (`lobby_rock.gdshader`); `-- --world=lobby --lobbyshots=<dir>` = screenshots + stair walk test | — |
-| `worlds/shadow/` | moonlit meadow: grass, wind, crows, beetles, meteor, fireflies, lake | — |
+| `worlds/shadow/` | moonlit meadow: grass, wind, crows on the rocks (`crow_perches.gd` + the `crow_*` hooks), beetles, meteor, fireflies, lake | — |
 | `worlds/monster/` | "City of Life": the bound god on a crumbled mountain; reached through the password door in the lobby (right of the start) | — |
 | `worlds/highsea/` | open sea and a drifting clinker rowboat: Gerstner waves (`waves.gd`, shared by shader and boat), wind, see-through water (refraction, absorption, shafts, fish), F1 = storm (rain, lightning, synthesized sound), F2 = a giant passes below; co-op shares one sea (wave clock, boat, storm; lowest peer id leads); left door in the lobby | — |
 | `shared/` | building blocks for any world: `shared/portal/` (the door, `Portal`), `shared/house_door/` (door in the style of the city houses, optional password, `HouseDoor`), `shared/sky/` (night sky shader) | all worlds |
-| `player/` | the player (camera, animation, profiles' models, hands) | all worlds |
+| `player/` | the player (camera, animation, profiles' models, hands) and its crow form (`player/crow_form/`, key 1) | all worlds |
 | `art/` | assets several worlds use: characters, animations, crow, hands, orc | all worlds |
 | `shaders/include/` | shader helpers (`fx_common`, noise, night sky) | all worlds |
 | `autoload/` | global services: `FX` (effect bus), `Net` (co-op), `Worlds` (worlds + travel), `Profiles`, `InputSetup`, `DebugOverlay`, `NetMenu` | all worlds |
@@ -65,8 +66,33 @@ same time, so a world must never break or depend on another one.
    came from, to put the player in front of that door, facing away from it.
    Set `FX.moon_light` if the world has a moon (the sky shader reads it).
    Add a `HomeKey` (K = way back to the lobby from anywhere).
-5. Optional co-op hooks: `make_room(pos)`, `net_event(...)`, `net_bird(...)`.
+5. Optional co-op hooks: `make_room(pos)`, `net_event(...)`.
    Players only see each other in the same world (Net sends the world id).
+
+## Crow form (`player/crow_form/`, key 1)
+
+Belongs to the character: the Player adds a `CrowForm`, so it works in every
+world (if the profile `can_bird`). The player comes apart into crows
+(`CrowFlock`: 200 real `Crow`s + 800 GPU birds, `SkyFlock`) and flies on as
+a bird (`BirdCam`); slow down over something to land, W A S D walk, Space
+takes off, 1 again = back on foot. Flock and bird are put into the world
+scene. They know nothing of the world; a world *may* implement:
+
+| Hook | Default without it |
+|---|---|
+| `crow_ground(x, z) -> float` ground or water height | rays up/down onto the collision |
+| `crow_area() -> {center, radius}` where to stay | 300 m round where you turned |
+| `crow_can_perch(hit) -> bool` (Shadow: rocks above the grass; then flying low over one lands) | any fairly level surface; you land only braking (S) or sinking (Ctrl) |
+| `crow_perch_areas(at, r) -> [{pos, radius}]` where to look for spots | the circle round `at` |
+| `crow_perches() -> Array` + `flock.count` resident crows | none |
+| `crow_grass_height() -> float` what to keep above | 0 |
+| `crow_blocks(hit) -> bool` does this stop the bird | yes (also invisible walls) |
+| `crow_flock_ready(flock)`, `crow_form_changed(flying)` | — |
+
+Highsea gives `crow_ground` (the waves). Co-op: Net sends "bird" events and
+bird positions to the local player's `CrowForm` (other players' crows).
+Test in any world: `-- --world=<id> --crowform=<dir>`. Crow model, calls:
+`art/crow/` (`CREDITS.md`, `audio/CREDITS.md`).
 
 ## Doors (`shared/portal/portal.gd`, class `Portal`)
 

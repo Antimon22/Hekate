@@ -319,3 +319,11 @@ func make_room(_other: Vector3) -> void:
 	player.velocity = Vector3.ZERO
 	player.reset_physics_interpolation()
 	_share_t = 0.0 # and say at once how the sea stands here
+
+
+## The crow form (key 1, CrowForm): the crows and the bird keep above the
+## waves, not the sea floor. The boat they find themselves (it has collision).
+func crow_ground(x: float, z: float) -> float:
+	# One pass (the water point resting here, not the one pushed here): close
+	# enough to keep clear of the crests, at a quarter of the cost.
+	return Waves.displace(x, z, _time, weather.storm if weather else 0.0).y
