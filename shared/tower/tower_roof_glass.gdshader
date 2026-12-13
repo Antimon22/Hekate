@@ -1,14 +1,14 @@
 shader_type spatial;
 render_mode cull_disabled, blend_mix, depth_draw_opaque;
-// The clear panes of the glass roof (between the lead of lobby_roof_lead):
+// The clear panes of the glass roof (between the lead of tower_roof_lead):
 // old hand-made glass, a little wavy, almost invisible straight on and
 // mirroring the sky at a slant.
 
 #include "res://shaders/include/noise.gdshaderinc"
-#include "res://worlds/lobby/lobby_roof.gdshaderinc"
+#include "res://shared/tower/tower_roof.gdshaderinc"
 
 void vertex() {
-	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wpos = VERTEX; // in the tower's own space (its meshes sit at its origin): turned with it
 }
 
 void fragment() {

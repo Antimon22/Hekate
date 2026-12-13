@@ -1,5 +1,5 @@
 shader_type spatial;
-// Weathered cut stone for the lobby's arches, pillars, wall and fire bowl:
+// Weathered cut stone for the tower's arches, pillars, wall and fire bowl:
 // world-space (triplanar) grain and pitting, a tint of its own per block,
 // streaks of damp running down, moss settling on the faces that look up.
 

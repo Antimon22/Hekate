@@ -1,14 +1,14 @@
 extends Node3D
-## The lobby tower's ornament and its neighbour, built by lobby.gd with its
-## stone helpers: four turrets corbelled out from the wall, rising over the
+## A StoneTower's ornament and its neighbour, built with the tower's stone
+## helpers: four turrets corbelled out from the wall, rising over the
 ## glass roof; eight stepped buttresses down the facade, a gargoyle on every
 ## step; hooded statues on the coping; urns with small fires on the parapet;
-## and behind the start a second round tower, seven storeys lower, joined to
-## the lobby's tower by three bridges on a common pier. Only to look at.
+## and (if the tower wants it) behind +Z a second round tower, seven storeys lower, joined to
+## the main tower by three bridges on a common pier. Only to look at.
 
-var lobby ## the lobby (lobby.gd): its helpers build the stone
+var tower: StoneTower ## the tower it decorates: its helpers build the stone
 
-## Over pillars of the ground floor's arcade (degrees, 0 = toward the Shadow door).
+## Over pillars of the ground floor's arcade (degrees, 0 = -Z).
 const TURRETS := [45.0, 135.0, 225.0, 315.0]
 const TURRET_R := 2.3
 const TURRET_FOOT := -16.0 ## the corbel below ends here
@@ -16,15 +16,14 @@ const TURRET_TOP := 11.0 ## the machicolation starts here
 const BUTTRESSES := 8 ## at 22.5°, 67.5°, ...
 ## Each step of a buttress: [top, depth out of the wall, width].
 const STEPS := [[-90.0, 4.2, 2.6], [-54.0, 3.2, 2.2], [-24.0, 2.3, 1.8]]
-const TWIN_DIST := 58.0 ## the second tower stands behind the start (+Z)
+const TWIN_DIST := 58.0 ## the second tower stands toward +Z
 const TWIN_R := 11.0
-const TWIN_LOWER := 7 ## storeys fewer than the lobby's tower
+const TWIN_LOWER := 7 ## storeys fewer than the main tower
 const BRIDGE_W := 3.6
 ## Bridges at the floors of these storeys (y = -STOREY * k); the first one
 ## reaches the second tower's top.
 const BRIDGES := [7, 12, 17]
 
-var L ## lobby.gd's script, for its constants
 var storey: float
 var slab: float
 var basements: int
@@ -45,16 +44,15 @@ var body := StaticBody3D.new() ## so crows can land on it
 
 
 func _ready() -> void:
-	L = lobby.get_script()
-	storey = L.STOREY
-	slab = L.SLAB
-	basements = L.BASEMENTS
-	facade_wall = L.FACADE_WALL
-	arch_ring = L.ARCH_RING
-	roof_base = L.ROOF_BASE
+	storey = StoneTower.STOREY
+	slab = StoneTower.SLAB
+	basements = StoneTower.BASEMENTS
+	facade_wall = StoneTower.FACADE_WALL
+	arch_ring = StoneTower.ARCH_RING
+	roof_base = StoneTower.ROOF_BASE
 	rng.seed = 4711
-	stone = lobby._rock(0.9, 0.9)
-	dark = lobby._rock(0.65, 0.5, 1.4)
+	stone = tower._rock(0.9, 0.9)
+	dark = tower._rock(0.65, 0.5, 1.4)
 	slate.albedo_color = Color(0.12, 0.13, 0.16)
 	slate.roughness = 0.65
 	iron.albedo_color = Color(0.1, 0.09, 0.09)
@@ -79,12 +77,13 @@ func _ready() -> void:
 		var a := TAU * (i + 0.5) / 12.0 # over a pillar
 		if not _near_turret(a):
 			_statue(a)
-	for deg in [30.0, 60.0, 120.0, 150.0, 180.0, 210.0, 240.0, 300.0, 330.0]: # not where the doors stand
+	for deg in tower.urn_angles: # not where doors stand
 		_urn(deg_to_rad(deg))
-	_twin()
-	_bridges()
-	lobby._mesh(orn.commit(), stone, Vector3.ZERO, self)
-	lobby._mesh(gar.commit(), dark, Vector3.ZERO, self)
+	if tower.twin:
+		_twin()
+		_bridges()
+	tower._mesh(orn.commit(), stone, Vector3.ZERO, self)
+	tower._mesh(gar.commit(), dark, Vector3.ZERO, self)
 
 
 func _near_turret(a: float) -> bool:
@@ -113,7 +112,7 @@ func _box(st: SurfaceTool, xf: Transform3D, size: Vector3) -> void:
 			var n: Vector3 = axes[f[0]] * sgn
 			var u: Vector3 = axes[f[1]]
 			var v: Vector3 = axes[f[2]]
-			lobby._quad(st, xf * (n - u - v), xf * (n + u - v), xf * (n + u + v), xf * (n - u + v),
+			tower._quad(st, xf * (n - u - v), xf * (n + u - v), xf * (n + u + v), xf * (n - u + v),
 				(xf.basis * n).normalized())
 
 
@@ -135,7 +134,7 @@ func _cyl(top: float, bot: float, h: float, pos: Vector3, mat: Material, segs :=
 	c.height = h
 	c.radial_segments = segs
 	c.rings = 1
-	return lobby._mesh(c, mat, pos, self)
+	return tower._mesh(c, mat, pos, self)
 
 
 func _collide(shape: Shape3D, pos: Vector3, yaw := 0.0) -> void:
@@ -176,7 +175,7 @@ func _turret(a: float) -> void:
 		w.material_override = glow
 		add_child(w)
 		var at := c + _dir(wa) * (r - 0.03) + Vector3.UP * wy
-		w.look_at_from_position(at, at + _dir(wa))
+		w.transform = Transform3D(Basis.looking_at(_dir(wa)), at)
 	# machicolation: corbels, a wider ring, merlons
 	for i in 14:
 		var b := TAU * i / 14.0
@@ -195,7 +194,7 @@ func _turret(a: float) -> void:
 	var ball := SphereMesh.new()
 	ball.radius = 0.13
 	ball.height = 0.26
-	lobby._mesh(ball, iron, tip + Vector3.UP * 0.25, self)
+	tower._mesh(ball, iron, tip + Vector3.UP * 0.25, self)
 	var cyl := CylinderShape3D.new()
 	cyl.radius = r + 0.45
 	cyl.height = TURRET_TOP + 1.15 + cone_h * 0.4 - TURRET_FOOT
@@ -221,7 +220,7 @@ func _buttress(a: float) -> void:
 		for k in n:
 			var c := dir * (wall + depth * 0.5) + Vector3.UP * (y0 + h * (k + 0.5))
 			c += side * rng.randf_range(-0.03, 0.03)
-			lobby._stone(orn, c, side, Vector3(width * rng.randf_range(0.98, 1.02), h - 0.03, depth), rng)
+			tower._stone(orn, c, side, Vector3(width * rng.randf_range(0.98, 1.02), h - 0.03, depth), rng)
 		# the weathering: up to the next step's face (or the wall)
 		var next: float = STEPS[s + 1][1] if s + 1 < STEPS.size() else 0.3
 		_weathering(dir, side, wall + next, wall + depth, top, (depth - next) * 0.8 + 0.4, width)
@@ -241,10 +240,10 @@ func _weathering(dir: Vector3, side: Vector3, r0: float, r1: float, y: float, ri
 	var ib := dir * r0 + Vector3.UP * y
 	var it := dir * r0 + Vector3.UP * (y + rise)
 	var n := (dir * rise + Vector3.UP * (r1 + 0.08 - r0)).normalized()
-	lobby._quad(orn, ob - w, ob + w, it + w, it - w, n)
-	lobby._quad(orn, ob - w, ob + w, ib + w, ib - w, Vector3.DOWN)
-	lobby._quad(orn, ob + w, ib + w, it + w, it + w, side)
-	lobby._quad(orn, ob - w, ib - w, it - w, it - w, -side)
+	tower._quad(orn, ob - w, ob + w, it + w, it - w, n)
+	tower._quad(orn, ob - w, ob + w, ib + w, ib - w, Vector3.DOWN)
+	tower._quad(orn, ob + w, ib + w, it + w, it + w, side)
+	tower._quad(orn, ob - w, ib - w, it - w, it - w, -side)
 
 
 ## A crouching beast leaning out over the drop, jaws open (+Z = out).
@@ -276,13 +275,13 @@ func _statue(a: float) -> void:
 	head.height = 0.44
 	head.radial_segments = 16
 	head.rings = 8
-	lobby._mesh(head, stone, base + Vector3.UP * 2.32 + _dir(a) * 0.02, self)
+	tower._mesh(head, stone, base + Vector3.UP * 2.32 + _dir(a) * 0.02, self)
 	var hood := SphereMesh.new()
 	hood.radius = 0.25
 	hood.height = 0.56
 	hood.radial_segments = 16
 	hood.rings = 8
-	lobby._mesh(hood, stone, base + Vector3.UP * 2.36 - _dir(a) * 0.06, self)
+	tower._mesh(hood, stone, base + Vector3.UP * 2.36 - _dir(a) * 0.06, self)
 	for x in [-0.24, 0.24]: # arms down to the hilt
 		_part(xf, Vector3(x * 0.8, 1.62, 0.2), Vector3(0.14, 0.62, 0.16), orn, Vector3(0.55, 0, -x * 0.5))
 	_part(xf, Vector3(0, 1.35, 0.42), Vector3(0.2, 0.14, 0.16)) # hands
@@ -301,9 +300,9 @@ func _urn(a: float) -> void:
 	bowl.radial_segments = 20
 	bowl.rings = 10
 	bowl.is_hemisphere = false
-	lobby._mesh(bowl, stone, p + Vector3.UP * 0.4, self)
+	tower._mesh(bowl, stone, p + Vector3.UP * 0.4, self)
 	_cyl(0.24, 0.2, 0.07, p + Vector3.UP * 0.56, stone, 20)
-	lobby._flame(p + Vector3.UP * 0.58, 0.55)
+	tower._flame(p + Vector3.UP * 0.58, 0.55)
 
 
 # --- the second tower ---------------------------------------------------------
@@ -312,29 +311,29 @@ func _twin_center() -> Vector3:
 	return Vector3(0.0, 0.0, TWIN_DIST)
 
 
-## A round tower like the lobby's, seven storeys lower, closed: a blind
+## A round tower like the main one, seven storeys lower, closed: a blind
 ## arcade on every storey, a cornice at each floor; on top a crenellated
 ## platform with a beacon fire and a small stair turret with a slate cone.
 func _twin() -> void:
 	var c := _twin_center()
 	var top: float = -storey * TWIN_LOWER
 	var wall := TWIN_R
-	var mat: ShaderMaterial = lobby._rock(0.85, 0.9)
-	_cyl(wall, wall, top - bottom, c + Vector3.UP * (top + bottom) * 0.5, lobby._rock(0.75, 0.8), 64)
-	var under := _cyl(wall, 2.5, 10.0, c + Vector3.UP * (bottom - 5.0), lobby._rock(0.6, 0.5, 0.35), 48)
+	var mat: ShaderMaterial = tower._rock(0.85, 0.9)
+	_cyl(wall, wall, top - bottom, c + Vector3.UP * (top + bottom) * 0.5, tower._rock(0.75, 0.8), 64)
+	var under := _cyl(wall, 2.5, 10.0, c + Vector3.UP * (bottom - 5.0), tower._rock(0.6, 0.5, 0.35), 48)
 	under.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var ledge: ShaderMaterial = lobby._rock(0.85, 1.3)
+	var ledge: ShaderMaterial = tower._rock(0.85, 1.3)
 	for k in range(TWIN_LOWER, basements + 1):
-		lobby._mesh(lobby._ring_slab(wall, wall + 1.3, -storey * k, 0.32), ledge, c, self)
+		tower._mesh(tower._ring_slab(wall, wall + 1.3, -storey * k, 0.32), ledge, c, self)
 	for k in range(TWIN_LOWER + 1, basements + 1):
-		lobby._arcade(wall + 0.15, -storey * k, 16, 2.9, 0.9, 0.6, 13, storey, 8 if k <= TWIN_LOWER + 2 else 0,
+		tower._arcade(wall + 0.15, -storey * k, 16, 2.9, 0.9, 0.6, 13, storey, 8 if k <= TWIN_LOWER + 2 else 0,
 			2.2, 1.0, mat, rng, c, false, self)
 	var cyl := CylinderShape3D.new()
 	cyl.radius = wall + 0.6
 	cyl.height = top - bottom
 	_collide(cyl, c + Vector3.UP * (top + bottom) * 0.5)
 	# the platform: paving, a parapet of merlons, open toward the bridge
-	lobby._mesh(lobby._ring_slab(0.0, wall + 1.3, top + 0.3, 0.3), lobby._rock(0.8, 1.4), c, self)
+	tower._mesh(tower._ring_slab(0.0, wall + 1.3, top + 0.3, 0.3), tower._rock(0.8, 1.4), c, self)
 	var segs := 40
 	var pr := wall + 0.9
 	for i in segs:
@@ -355,16 +354,17 @@ func _twin() -> void:
 	_cyl(2.0, 2.2, 0.4, fire_at + Vector3.UP * 0.2, stone, 32)
 	_cyl(1.3, 1.5, 0.5, fire_at + Vector3.UP * 0.65, stone, 32)
 	_cyl(1.1, 0.5, 0.7, fire_at + Vector3.UP * 1.25, iron, 24)
-	lobby._flame(fire_at + Vector3.UP * 1.5, 3.2)
-	lobby._flame(fire_at + Vector3.UP * 1.55 + Vector3(0.4, 0, 0.3), 2.0)
+	tower._flame(fire_at + Vector3.UP * 1.5, 3.2)
+	tower._flame(fire_at + Vector3.UP * 1.55 + Vector3(0.4, 0, 0.3), 2.0)
 	var light := OmniLight3D.new()
-	light.light_color = lobby.FIRE
+	light.light_color = tower.FIRE
 	light.light_energy = 5.0
 	light.set_meta("base", 5.0)
 	light.omni_range = 34.0
 	light.position = fire_at + Vector3.UP * 3.0
-	lobby.add_child(light)
-	lobby._torches.append(light)
+	tower._fade(light)
+	tower.add_child(light)
+	tower._torches.append(light)
 	# the stair turret, off to one side
 	var t := c + Vector3(6.0, top + 0.3, 4.5)
 	_cyl(2.0, 2.0, 6.0, t + Vector3.UP * 3.0, stone, 32)
@@ -379,14 +379,14 @@ func _twin() -> void:
 	add_child(door)
 	var dd := (c - t) * Vector3(1, 0, 1)
 	var dp := t + dd.normalized() * 1.97 + Vector3.UP * 1.0
-	door.look_at_from_position(dp, dp + dd)
+	door.transform = Transform3D(Basis.looking_at(dd), dp)
 
 
 # --- bridges ------------------------------------------------------------------
 
-## Three bridges from the lobby's tower to the second one, along +Z: each
+## Three bridges from the main tower to the second one, along +Z: each
 ## crosses on two arches; between them a pier from the bottom up to the
-## highest bridge. A dark doorway on the lobby's facade where each lands.
+## highest bridge. A dark doorway on the main tower's facade where each lands.
 func _bridges() -> void:
 	var za: float = facade_wall + 0.3
 	var zb := TWIN_DIST - TWIN_R - 0.2
@@ -399,21 +399,21 @@ func _bridges() -> void:
 	for k in BRIDGES:
 		var y: float = -storey * k
 		var spring := y - 0.75 - r_in - 0.95 - 0.1
-		var arch: ArrayMesh = lobby._arch_mesh(r_in, 0.95, BRIDGE_W, 23, rng, y - 0.75 - spring)
+		var arch: ArrayMesh = tower._arch_mesh(r_in, 0.95, BRIDGE_W, 23, rng, y - 0.75 - spring)
 		for mid in [za + span * 0.5, zb - span * 0.5]:
 			orn.append_from(arch, 0, Transform3D(Basis(Vector3.UP, -PI / 2.0), Vector3(0.0, spring, mid)))
 		# the deck, its parapets and their coping
 		var a := Vector3(0.0, 0.0, za - 0.4)
 		var b := Vector3(0.0, 0.0, zb + 0.4)
-		lobby._ashlar(orn, a, b, y - 0.75, 0.75, BRIDGE_W + 0.3, Vector2(0.8, 1.4), rng)
+		tower._ashlar(orn, a, b, y - 0.75, 0.75, BRIDGE_W + 0.3, Vector2(0.8, 1.4), rng)
 		for x in [-1.0, 1.0]:
 			var off := Vector3(x * (BRIDGE_W * 0.5 - 0.2), 0.0, 0.0)
-			lobby._ashlar(orn, a + off, b + off, y, 0.95, 0.4, Vector2(0.6, 1.2), rng)
-			lobby._ashlar(orn, a + off, b + off, y + 0.95, 0.15, 0.52, Vector2(0.8, 1.5), rng)
+			tower._ashlar(orn, a + off, b + off, y, 0.95, 0.4, Vector2(0.6, 1.2), rng)
+			tower._ashlar(orn, a + off, b + off, y + 0.95, 0.15, 0.52, Vector2(0.8, 1.5), rng)
 		var deck := BoxShape3D.new()
 		deck.size = Vector3(BRIDGE_W, 0.75, zb - za)
 		_collide(deck, Vector3(0.0, y - 0.375, zp))
-		# where it lands on the lobby's tower: a doorway in the blind arch
+		# where it lands on the main tower: a doorway in the blind arch
 		var dz: float = facade_wall + 0.03
 		var hole := MeshInstance3D.new()
 		var hm := BoxMesh.new()
@@ -427,7 +427,7 @@ func _bridges() -> void:
 		top.bottom_radius = 1.3
 		top.height = 0.05
 		top.radial_segments = 24
-		var ti: MeshInstance3D = lobby._mesh(top, shadow, Vector3(0.0, y + 3.15, dz), self)
+		var ti: MeshInstance3D = tower._mesh(top, shadow, Vector3(0.0, y + 3.15, dz), self)
 		ti.rotation.x = PI / 2.0
 		if k != BRIDGES[0]: # and in the second tower's wall (the top one lands on its roof)
 			var h2 := MeshInstance3D.new()
@@ -435,7 +435,7 @@ func _bridges() -> void:
 			h2.material_override = shadow
 			h2.position = Vector3(0.0, y + 1.6, TWIN_DIST - TWIN_R - 0.03)
 			add_child(h2)
-			var t2: MeshInstance3D = lobby._mesh(top, shadow, Vector3(0.0, y + 3.15, TWIN_DIST - TWIN_R - 0.03), self)
+			var t2: MeshInstance3D = tower._mesh(top, shadow, Vector3(0.0, y + 3.15, TWIN_DIST - TWIN_R - 0.03), self)
 			t2.rotation.x = PI / 2.0
 	# the pier, in courses, from the bottom up under the highest deck
 	var y0 := bottom - 1.0
@@ -444,12 +444,12 @@ func _bridges() -> void:
 	var h := (y1 - y0) / n
 	for i in n:
 		var w := pier_w + (0.6 if i < 2 else 0.0) # a wider plinth
-		lobby._stone(orn, Vector3(rng.randf_range(-0.03, 0.03), y0 + h * (i + 0.5), zp), Vector3.RIGHT,
+		tower._stone(orn, Vector3(rng.randf_range(-0.03, 0.03), y0 + h * (i + 0.5), zp), Vector3.RIGHT,
 			Vector3(w, h - 0.03, pier_d + (0.6 if i < 2 else 0.0)), rng)
 	for k in BRIDGES: # a cornice where each bridge springs
 		var ys: float = -storey * k - 0.75 - r_in - 0.95 - 0.1
-		lobby._stone(orn, Vector3(0.0, ys - 0.15, zp), Vector3.RIGHT, Vector3(pier_w + 0.35, 0.3, pier_d + 0.35), rng)
-	var foot := _cyl(2.6, 0.6, 8.0, Vector3(0.0, y0 - 4.0, zp), lobby._rock(0.6, 0.5, 0.35), 16)
+		tower._stone(orn, Vector3(0.0, ys - 0.15, zp), Vector3.RIGHT, Vector3(pier_w + 0.35, 0.3, pier_d + 0.35), rng)
+	var foot := _cyl(2.6, 0.6, 8.0, Vector3(0.0, y0 - 4.0, zp), tower._rock(0.6, 0.5, 0.35), 16)
 	foot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var pbox := BoxShape3D.new()
 	pbox.size = Vector3(pier_w, y1 - y0, pier_d)

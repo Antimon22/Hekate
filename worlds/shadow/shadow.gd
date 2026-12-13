@@ -32,10 +32,19 @@ var _swarm: BeetleSwarm
 var _crows: CrowFlock
 var fireflies: FireflySwarm
 var _rocks: RockField
+var _horizon: Horizon
+## The stone tower on the nearest summit of the mountain chain; its top is
+## the lobby (lobby/tower_lobby.gd): travelling to "lobby" brings you up;
+## you can fly there too (crow form, key 1). From its top you see the field.
+var _tower: StoneTower
+const TOWER_SINK := 14.0 ## its foot this far down into the summit's level top
+var _lobby: Node3D ## the lobby on top of it (tower_lobby.gd)
+var _start: Vector3 ## the spawn on the hill in the field
 
 
 func _ready() -> void:
-	player.global_position = _hill_start()
+	_start = _hill_start()
+	player.global_position = _start
 	_place_moon()
 	FX.moon_light = moon
 	_setup_night_look()
@@ -43,7 +52,10 @@ func _ready() -> void:
 	horizon.name = "Horizon"
 	# Mountain range behind-left of the first view (the camera faces -Z at yaw 0).
 	horizon.mountain_azimuth = _start_yaw() + deg_to_rad(mountain_bearing_deg)
+	horizon.plateau_radius = 90.0 # room for the tower and its second tower
 	add_child(horizon)
+	_horizon = horizon
+	_place_tower()
 	var path := FootPath.new()
 	path.name = "FootPath"
 	path.terrain = terrain
@@ -97,7 +109,11 @@ func _ready() -> void:
 	player.rig.reset_view()
 	player.rig.yaw = _start_yaw()
 	player.body.rotation.y = player.rig.yaw
-	_lobby_door()
+	_home_key()
+	if Worlds.arrived_at() == "lobby":
+		_to_tower(Worlds.arrived_from())
+	else:
+		_lobby_door()
 	var tests := preload("res://worlds/shadow/shadow_tests.gd").new()
 	tests.name = "ShadowTests"
 	add_child(tests)
@@ -129,6 +145,38 @@ func _setup_night_look() -> void:
 		attr.auto_exposure_min_sensitivity = exposure_min_iso
 		attr.auto_exposure_max_sensitivity = exposure_max_iso
 		($WorldEnvironment as WorldEnvironment).camera_attributes = attr
+
+## High up (on the tower, flying) the fog thins out, so you see the whole
+## field below; down in the grass it is as thick as ever. The environment is
+## this scene's own copy, so its fog can change.
+const HIGH_FOG := Vector2(40.0, 350.0) ## from this height up it thins, fully at the second
+const HIGH_FOG_LEFT := 0.12 ## what is left of it, fully high
+var _env: Environment
+var _fog := Vector3.ZERO ## the environment's fog, its height fog and volumetric fog density
+var _haze_k := 1.0 ## the horizon's haze, scaled like the fog
+
+
+func _process(_delta: float) -> void:
+	if _env == null:
+		var we := $WorldEnvironment as WorldEnvironment
+		_env = we.environment.duplicate()
+		we.environment = _env
+		_fog = Vector3(_env.fog_density, _env.fog_height_density, _env.volumetric_fog_density)
+	# Safety: whoever gets below the lobby's floor somehow comes back to its start.
+	if _lobby and _lobby.holds(player.global_position) and _lobby.to_local(player.global_position).y < -3.0:
+		_put_player(_lobby.start_global(), _tower.global_rotation.y)
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var h := cam.global_position.y - terrain.get_height(cam.global_position.x, cam.global_position.z)
+	var k := lerpf(1.0, HIGH_FOG_LEFT, smoothstep(HIGH_FOG.x, HIGH_FOG.y, h))
+	_env.fog_density = _fog.x * k
+	_env.fog_height_density = _fog.y * k
+	_env.volumetric_fog_density = _fog.z * k
+	if absf(k - _haze_k) > 0.005:
+		_haze_k = k
+		_horizon.set_haze(k)
+
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("meteor"):
@@ -187,25 +235,41 @@ func crow_flock_ready(flock: CrowFlock) -> void:
 
 
 func crow_ground(x: float, z: float) -> float:
+	var half := terrain.size_m * 0.5
+	if absf(x) > half or absf(z) > half: # out over the hills and the mountains
+		return _horizon.ground_height(x, z)
 	var y := terrain.get_height(x, z)
 	return maxf(y, terrain.water_level) if terrain.lake_enabled else y
 
 
+## The field, and out as far as the tower on the mountain.
 func crow_area() -> Dictionary:
-	return {"center": Vector3.ZERO, "radius": terrain.size_m * 0.5 - 20.0}
+	var r := terrain.size_m * 0.5 - 20.0
+	if _tower:
+		r = maxf(r, Vector2(_tower.position.x, _tower.position.z).length() + 150.0)
+	return {"center": Vector3.ZERO, "radius": r}
 
 
-## Only on the rocks, and only above the grass (down in it they would vanish).
+## On the rocks, only above the grass (down in it they would vanish); and
+## anywhere level on the tower (not on its invisible wall round the hole).
 func crow_can_perch(hit: Dictionary) -> bool:
-	if not (hit.collider is Node and (hit.collider as Node).get_parent() == _rocks):
+	if not hit.collider is Node or (hit.normal as Vector3).y < 0.45:
+		return false
+	var c := hit.collider as Node
+	if _tower and _tower.is_ancestor_of(c):
+		return c.name != "HoleWall"
+	if c.get_parent() != _rocks:
 		return false
 	var p: Vector3 = hit.position
-	return (hit.normal as Vector3).y >= 0.45 and p.y - terrain.get_height(p.x, p.z) >= 0.6
+	return p.y - terrain.get_height(p.x, p.z) >= 0.6
 
 
-## The rocks within `radius` of `at`, nearest first: where to look for spots.
+## The rocks within `radius` of `at`, nearest first: where to look for spots
+## (the tower's top too, when it is that near).
 func crow_perch_areas(at: Vector3, radius: float) -> Array:
 	var near: Array = []
+	if _tower and Vector2(_tower.position.x - at.x, _tower.position.z - at.z).length() < radius + StoneTower.RADIUS:
+		near.append({"pos": _tower.position, "radius": StoneTower.RADIUS})
 	for r in _rocks.rocks:
 		var p: Vector3 = r.pos
 		if Vector2(p.x - at.x, p.z - at.z).length() < radius + float(r.radius):
@@ -327,12 +391,20 @@ func net_event(event: String, from_id: int, args: Array) -> void:
 			_pour_beetles(args[0], args[1])
 		"crow":
 			_crows.spawn(args[0])
+		"monster_door": # the password, entered up in the lobby
+			if _lobby:
+				_lobby.net_event(event, from_id, args)
 
 
-## Joined on top of another player (everyone starts on the same hill, facing
-## the same way): step 4 m out in front of them and turn round, so each
-## sees the other straight away.
+## Joined on top of another player (everyone starts at the same spot): on
+## the field step 4 m out in front of them and turn round, so each sees the
+## other straight away; up in the lobby just step aside.
 func make_room(other: Vector3) -> void:
+	if _lobby and _lobby.holds(other):
+		player.global_position = other + _tower.global_basis.x * 2.5
+		player.velocity = Vector3.ZERO
+		player.reset_physics_interpolation()
+		return
 	var fwd := Vector3(-sin(player.rig.yaw), 0.0, -cos(player.rig.yaw))
 	var at := other + fwd * 4.0
 	at.y = terrain.get_height(at.x, at.z) + 0.05
@@ -343,21 +415,76 @@ func make_room(other: Vector3) -> void:
 	player.body.rotation.y = player.rig.yaw
 
 
+## The stone tower on the level top the Horizon cut into the nearest summit
+## of the mountain chain, its foot sunk into the rock, turned so its Shadow
+## door (and the view from the lobby's start) faces the field; its second
+## tower and bridges stand behind, away from the field. On top the lobby.
+## Torches go out with distance (it is far off).
+func _place_tower() -> void:
+	if _horizon.plateau == Vector3.INF:
+		return
+	_tower = StoneTower.new()
+	_tower.name = "Tower"
+	_tower.fade_distance = 250.0
+	var foot := StoneTower.BASEMENTS * StoneTower.STOREY + StoneTower.SLAB # floor to foot
+	_tower.position = _horizon.plateau + Vector3.UP * (foot - TOWER_SINK)
+	_tower.rotation.y = atan2(_tower.position.x, _tower.position.z) # its -Z toward the middle of the field
+	add_child(_tower)
+	_lobby = preload("res://worlds/shadow/lobby/tower_lobby.gd").new()
+	_lobby.name = "Lobby"
+	_tower.add_child(_lobby)
+
+
+## Travelled here while already in Shadow (Worlds.travel, no loading): up to
+## the lobby on the tower, or down to the start on the hill.
+func arrive(place: String, from: String) -> void:
+	if place == "lobby":
+		_to_tower(from)
+	else:
+		_to_field()
+
+
+## Up in the lobby, in front of the door of the world you came from.
+func _to_tower(from: String) -> void:
+	if _lobby == null:
+		return
+	var a: Array = _lobby.arrival(from)
+	_put_player(a[0], a[1])
+
+
+## Down on the hill where Shadow starts, with a door behind you that sinks away.
+func _to_field() -> void:
+	_put_player(_start, _start_yaw())
+	_lobby_door()
+
+
+func _put_player(at: Vector3, yaw: float) -> void:
+	player.global_position = at
+	player.velocity = Vector3.ZERO
+	player.reset_physics_interpolation()
+	player.rig.reset_view()
+	player.rig.yaw = yaw
+	player.body.rotation.y = yaw
+
+
 ## The door back to the lobby, standing in the grass just behind the start:
 ## you step out of it onto the hill with the view ahead of you.
 func _lobby_door() -> void:
 	var yaw := _start_yaw()
 	var fwd := Vector3(-sin(yaw), 0.0, -cos(yaw))
-	var at := player.global_position - fwd * 2.2
+	var at := _start - fwd * 2.2
 	var door := Portal.new()
-	door.name = "LobbyDoor"
 	door.target = "lobby"
 	door.glow = Color(1.0, 0.62, 0.3) # the lobby's torchlight
 	door.position = Vector3(at.x, terrain.get_height(at.x, at.z) - 0.04, at.z)
 	door.rotation.y = yaw + PI # its front (+Z) looks the way you do
 	add_child(door)
+	door.name = "LobbyDoor" # (a former one may still be sinking: then it gets a number)
 	door.vanish_after(3.0) # once you have stepped out, it sinks away
-	# K: a key and a door home, wherever you are.
+
+
+## K: a key and a door home (to the lobby), wherever you are.
+func _home_key() -> void:
 	var key := HomeKey.new()
 	key.name = "HomeKey"
 	add_child(key)

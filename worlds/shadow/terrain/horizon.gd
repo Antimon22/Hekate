@@ -41,7 +41,21 @@ extends Node3D
 ]
 @export var chain_width := 5400.0 ## how wide each row is (m, across the view)
 @export var chain_peaks := 5 ## peaks per row
+## Cut the chain's summit nearest the field down to a level top (for the
+## tower): its middle and height end up in `plateau`.
+@export var summit_plateau := true
+@export var plateau_radius := 55.0 ## flat this far round the middle, sloping back by 2x
 @export_group("")
+
+## The flattened summit: x, z = its middle, y = its height. INF = none.
+var plateau := Vector3.INF
+var _noises: Array[FastNoiseLite] = [] ## per hill ring
+var _crags: FastNoiseLite
+var _summits: Array = []
+var _chain_half := 0.0 ## the chain patch: half its arc (radians), near and far radius
+var _chain_r := Vector2.ZERO
+var _mats: Array[ShaderMaterial] = [] ## for set_haze
+var _haze: Array[float] = []
 
 
 func _ready() -> void:
@@ -60,6 +74,9 @@ func _ready() -> void:
 	var tree_mat := ShaderMaterial.new()
 	tree_mat.shader = shader
 	tree_mat.set_shader_parameter("mode", 1)
+	for m in [hill_mat, tree_mat]:
+		_mats.append(m)
+		_haze.append(0.0028) # the shader's default
 	for li in layers.size():
 		var L: Dictionary = layers[li]
 		var noise := FastNoiseLite.new()
@@ -69,6 +86,7 @@ func _ready() -> void:
 		noise.fractal_octaves = 4
 		noise.fractal_gain = 0.4 # soft, rounded hills; little small-scale roughness
 		noise.frequency = L.freq
+		_noises.append(noise)
 		_build_hills(L, noise, hill_mat, li)
 		if L.trees > 0.0:
 			_build_trees(L, noise, tree_mat, li)
@@ -78,6 +96,8 @@ func _ready() -> void:
 		mtn_mat.set_shader_parameter("mode", 2)
 		mtn_mat.set_shader_parameter("haze_density", 0.00035)
 		mtn_mat.set_shader_parameter("haze_max", 0.72)
+		_mats.append(mtn_mat)
+		_haze.append(0.00035)
 		_build_mountains(mtn_mat)
 		if not chain_rows.is_empty():
 			_build_chain(mtn_mat)
@@ -257,12 +277,24 @@ func _build_chain(mat: Material) -> void:
 	crags.fractal_octaves = 5
 	crags.fractal_gain = 0.5
 	crags.frequency = 0.0016
+	_crags = crags
 	var summits := _chain_summits()
+	_summits = summits
+	if summit_plateau:
+		# the summit nearest the field, its top cut off a little below the tip
+		var best: Array = summits[0]
+		for sm in summits:
+			if (sm[0] as Vector2).length() < (best[0] as Vector2).length():
+				best = sm
+		var c: Vector2 = best[0]
+		plateau = Vector3(c.x, _chain_height(crags, summits, c) - 12.0, c.y)
 	var pa := mountain_azimuth + peak_offset * mountain_span * 0.5
 	var r_near := chain_rows[0].x - 900.0
 	var r_far := chain_rows[chain_rows.size() - 1].x + 1300.0
 	# Arc wide enough for the whole width at the nearest row.
 	var half := atan2(chain_width * 0.5 + 2000.0, r_near)
+	_chain_half = half
+	_chain_r = Vector2(r_near, r_far)
 	var segs := 400
 	var radial := 110
 	var st := SurfaceTool.new()
@@ -299,4 +331,30 @@ func _chain_height(crags: FastNoiseLite, summits: Array, p: Vector2) -> float:
 		var m: float = sm[1] * cone * (0.5 + 0.8 * n) - 80.0 * (1.0 - cone)
 		# Neighbouring mountains join in saddles a little above either slope.
 		h = maxf(h, m) + 0.08 * maxf(0.0, minf(h, m) + 40.0) * cone
+	if plateau != Vector3.INF: # the level top for the tower
+		var k := smoothstep(plateau_radius * 2.0, plateau_radius, p.distance_to(Vector2(plateau.x, plateau.z)))
+		h = lerpf(h, plateau.y, k)
 	return h
+
+
+## The height of the country beyond the field at x, z (hills, the chain in
+## front of the high peak); -30 where there is nothing. For birds flying out.
+func ground_height(x: float, z: float) -> float:
+	var r := Vector2(x, z).length()
+	var a := atan2(z, x)
+	var h := -30.0
+	for li in _noises.size():
+		var L: Dictionary = layers[li]
+		if r >= L.r0 and r <= L.r1:
+			h = maxf(h, _height(L, _noises[li], a, r))
+	if _crags and r >= _chain_r.x and r <= _chain_r.y:
+		var pa := mountain_azimuth + peak_offset * mountain_span * 0.5
+		if absf(angle_difference(atan2(-x, -z), pa)) <= _chain_half:
+			h = maxf(h, _chain_height(_crags, _summits, Vector2(x, z)))
+	return h
+
+
+## Thin the haze (k = 1: as built; less high up, where you see far).
+func set_haze(k: float) -> void:
+	for i in _mats.size():
+		_mats[i].set_shader_parameter("haze_density", _haze[i] * k)

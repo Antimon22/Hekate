@@ -17,10 +17,10 @@ same time, so a world must never break or depend on another one.
   meteor, audio (`worlds/shadow/audio/`), beetle model
   (`worlds/shadow/art/beetle/`) and its test runner (`shadow_tests.gd`).
 - **A world never loads files from another world's folder.** No
-  `preload("res://worlds/shadow/...")` from `worlds/lobby/`, and the other way
+  `preload("res://worlds/shadow/...")` from `worlds/highsea/`, and the other way
   round. If two worlds need the same thing, *move* it to a shared folder
-  (below) or give each world its own copy (as the lobby has its own
-  `lobby_env.tres`).
+  (below) or give each world its own copy (as worlds have their own
+  environment `.tres`).
 - **Worlds only know each other by id** (`"lobby"`, `"shadow"`), through the
   `Worlds` autoload: `Worlds.travel("shadow")`, a door's `target = "shadow"`.
 - **No world code in shared code.** Autoloads and `player/` must not reference a
@@ -41,11 +41,11 @@ same time, so a world must never break or depend on another one.
 | Folder | What | Who may use it |
 |---|---|---|
 | `worlds/<id>/` | one world: `<id>.tscn` (root scene), `<id>.gd`, and all its own files | only that world |
-| `worlds/lobby/` | the start: stone island (radius 18), twelve arches round the edge carrying a low wall, a row of coping stones and a leaded glass roof (clear glass, lead in a flower: `lobby_roof*.gdshader*`; the lead casts moon shadows), the doors to all worlds; mossy paving (`lobby_floor.gdshader` + `textures/`, Poly Haven CC0); the top of a tower: a wide hole in the middle looks down 21 storeys (`BASEMENTS`), each floor's rim carried by a ring of arches below, every hole 0.35 m narrower; outside, a sheer facade of blind arches with torches and a cornice per storey (`lobby_rock.gdshader`; only to look at, invisible wall at the rim); `lobby_towers.gd`: four turrets with slate cones, stepped buttresses with gargoyles, statues on the coping, urns on the parapet, and behind the start a second tower 7 storeys lower, joined by three bridges on one pier; `-- --world=lobby --lobbyshots=<dir>` = screenshots + rim test | — |
-| `worlds/shadow/` | moonlit meadow: grass, wind, crows on the rocks (`crow_perches.gd` + the `crow_*` hooks), beetles, meteor, fireflies, lake | — |
+| `worlds/shadow/lobby/` | **the lobby is in Shadow**: the top of the `StoneTower` on the mountain (`tower_lobby.gd`, a child of the tower, built in its space) with the doors to all worlds round its ring of arches, the password door, and a stained glass orb with a wild fire floating over the hole (`lobby_orb*`, `lobby_fire_sound.gd`). `"lobby"` is a *place* in Shadow (`WORLDS.lobby.in = "shadow"`), not a world of its own: the game starts up there; `Worlds.travel("lobby")` loads Shadow on the tower, from inside Shadow it only moves you (`arrive(place, from)`); `Worlds.arrived_at()` = place, `current_id()` = always the world. `-- --world=lobby --lobbyshots=<dir>` = screenshots + rim test, `--doorshots=<dir>` = password door | — |
+| `worlds/shadow/` | moonlit meadow: grass, wind, crows on the rocks (`crow_perches.gd` + the `crow_*` hooks), beetles, meteor, fireflies, lake; on the nearest summit of the mountain chain (Horizon cuts it level, `plateau`) the `StoneTower` with its second tower and bridges, turned so the Shadow door faces the field: its top is the lobby (above). Down to the field through the lobby's Shadow door, up again by its door in the grass, the K key, or flying in crow form, which may fly out over the hills (`Horizon.ground_height`) and land on it; high up the fog and haze thin out; `--tower=<dir>` tests it | — |
 | `worlds/monster/` | "City of Life": the bound god on a crumbled mountain; reached through the password door in the lobby (right of the start) | — |
 | `worlds/highsea/` | open sea and a drifting clinker rowboat: Gerstner waves (`waves.gd`, shared by shader and boat), wind, see-through water (refraction, absorption, shafts, fish), F1 = storm (rain, lightning, synthesized sound), F2 = a giant passes below; co-op shares one sea (wave clock, boat, storm; lowest peer id leads); left door in the lobby | — |
-| `shared/` | building blocks for any world: `shared/portal/` (the door, `Portal`), `shared/house_door/` (door in the style of the city houses, optional password, `HouseDoor`), `shared/sky/` (night sky shader) | all worlds |
+| `shared/` | building blocks for any world: `shared/portal/` (the door, `Portal`), `shared/house_door/` (door in the style of the city houses, optional password, `HouseDoor`), `shared/sky/` (night sky shader), `shared/tower/` (`StoneTower`: round tower, radius 18, built round its origin with the floor at y 0: twelve arches carrying a low wall, coping and a leaded glass roof (`tower_roof*`, the lead casts moon shadows), mossy paving (`tower_floor.gdshader` + `textures/`, Poly Haven CC0), a hole down 21 storeys (`BASEMENTS`) each rim on a ring of arches, a facade of blind arches with torches and cornices (`tower_rock.gdshader`), and `tower_ornament.gd`: four turrets with slate cones, stepped buttresses with gargoyles, statues, urns, optionally a second tower 7 storeys lower with three bridges; exports `twin`, `urn_angles`, `fade_distance`) | all worlds |
 | `player/` | the player (camera, animation, profiles' models, hands) and its crow form (`player/crow_form/`, key 1) | all worlds |
 | `art/` | assets several worlds use: characters, animations, crow, hands, orc | all worlds |
 | `shaders/include/` | shader helpers (`fx_common`, noise, night sky) | all worlds |
@@ -60,7 +60,7 @@ same time, so a world must never break or depend on another one.
 2. Register it in `autoload/worlds.gd`: add to `WORLDS` (title + scene path)
    and **append** the id to `ORDER` (its index goes over the network; never
    reorder or remove entries in the middle).
-3. Put a door to it in the lobby (`DOORS` in `worlds/lobby/lobby.gd`), and a
+3. Put a door to it in the lobby (`DOORS` in `worlds/shadow/lobby/tower_lobby.gd`), and a
    door back in the new world: `Portal.new()` with `target = "lobby"`.
 4. Place the player in `_ready`: `Worlds.arrived_from()` tells which world you
    came from, to put the player in front of that door, facing away from it.

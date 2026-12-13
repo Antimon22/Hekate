@@ -17,6 +17,7 @@ extends Node
 ##   --willow=<dir>  look at the willow on the start hill and screenshot its strands in the wind, a gust and a meteor blast
 ##   --trees=<dir>   look at the island trees in the east from the start and up close, in wind and a meteor blast
 ##   --signposts=<dir> walk up to the first signposts at the footpath and screenshot them
+##   --tower=<dir>   the stone tower on the mountain: from the start, from its top over the field; a bird lands on it
 ## Without these args this node does nothing.
 
 var _args := {}
@@ -30,7 +31,7 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=", true, 1)
 		_args[kv[0]] = kv[1] if kv.size() > 1 else ""
-	if _args.has("shots") or _args.has("listen") or _args.has("meteor") or _args.has("stars") or _args.has("beetles") or _args.has("hands") or _args.has("lake") or _args.has("crows") or _args.has("mountains") or _args.has("fireflies") or _args.has("willow") or _args.has("trees") or _args.has("signposts"):
+	if _args.has("shots") or _args.has("listen") or _args.has("meteor") or _args.has("stars") or _args.has("beetles") or _args.has("hands") or _args.has("lake") or _args.has("crows") or _args.has("mountains") or _args.has("fireflies") or _args.has("willow") or _args.has("trees") or _args.has("signposts") or _args.has("tower"):
 		# Automated runs must not disturb whoever is at the desk: no focus
 		# stealing, window parked off-screen (start with --position too, so
 		# it never flashes up), and screenshots stay silent.
@@ -39,7 +40,7 @@ func _ready() -> void:
 		w.size = Vector2i(1920, 1080)
 		w.unfocusable = true
 		w.position = Vector2i(30000, 30000)
-		if _args.has("shots") or _args.has("lake") or _args.has("mountains") or _args.has("willow") or _args.has("trees") or _args.has("signposts"):
+		if _args.has("shots") or _args.has("lake") or _args.has("mountains") or _args.has("willow") or _args.has("trees") or _args.has("signposts") or _args.has("tower"):
 			AudioServer.set_bus_mute(0, true)
 	if _args.has("shots"):
 		_run_shots.call_deferred(_args["shots"])
@@ -71,6 +72,8 @@ func _ready() -> void:
 		_run_mountains.call_deferred(_args["mountains"])
 	elif _args.has("transform"):
 		_run_transform.call_deferred(_args["transform"])
+	elif _args.has("tower"):
+		_run_tower.call_deferred(_args["tower"])
 	elif _args.has("birdland"):
 		_run_birdland.call_deferred(_args["birdland"])
 	elif _args.has("bird"):
@@ -1293,4 +1296,72 @@ func _run_signposts(dir: String) -> void:
 		await _frames(60)
 		print("  post %d at %s" % [i, at])
 		_shot(dir, "63_signposts_b_post_%d" % i)
+	get_tree().quit()
+
+
+## --tower=<dir>: the stone tower on the nearest summit of the mountain
+## chain: seen from the start, then a camera on its top looking out over the
+## field; then as a bird set down over its floor, sinking: it must land.
+func _run_tower(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	await _frames(150)
+	var world := get_tree().current_scene
+	var tower: StoneTower = world.get("_tower")
+	if tower == null:
+		print("[tower] NO TOWER")
+		get_tree().quit()
+		return
+	var tp := tower.global_position
+	print("[tower] at %s, %.0f m from the middle; crow_ground there %.1f; area %s" % [tp,
+		Vector2(tp.x, tp.z).length(), world.crow_ground(tp.x + 40.0, tp.z), world.crow_area()])
+	var rig := _rig()
+	var to := tp - FX.player.global_position
+	rig.set_view(1, atan2(-to.x, -to.z), 0.12)
+	await _frames(40)
+	_shot(dir, "60_tower_a_from_start")
+	var cam := Camera3D.new()
+	cam.fov = 70.0
+	cam.far = 8000.0
+	world.add_child(cam)
+	cam.attributes = rig.cam.attributes if "cam" in rig else null
+	var out := Vector3(-tp.x, 0.0, -tp.z).normalized() # toward the field
+	cam.global_position = tp + out * 15.0 + Vector3.UP * 1.7
+	cam.look_at(Vector3(0.0, 0.0, 0.0))
+	cam.make_current()
+	await _frames(40)
+	_shot(dir, "60_tower_b_top_over_field")
+	var env: Environment = (world.get_node("WorldEnvironment") as WorldEnvironment).environment
+	print("[tower] fog up top: %.5f height %.4f vol %.5f" % [env.fog_density, env.fog_height_density, env.volumetric_fog_density])
+	cam.global_position = tp + out * 120.0 + Vector3(60.0, 40.0, 0.0)
+	cam.look_at(tp + Vector3.DOWN * 40.0)
+	await _frames(40)
+	_shot(dir, "60_tower_c_close")
+	cam.global_position = tp + out * 500.0 + Vector3(0.0, 80.0, 200.0)
+	cam.look_at(tp + Vector3.DOWN * 80.0)
+	await _frames(40)
+	_shot(dir, "60_tower_d_mountain")
+	cam.queue_free()
+	# A bird over the floor, braking and sinking: it lands.
+	var bird: BirdCam = world.get_node("BirdCam")
+	FX.player.crow_form.toggle()
+	await get_tree().create_timer(2.0).timeout
+	var spot := tp + out * 13.0
+	bird.global_position = spot + Vector3.UP * 4.5
+	bird.velocity = Vector3.ZERO
+	bird.set("_speed", 0.0)
+	bird.set("_no_land", 0.0)
+	Input.action_press("move_back")
+	Input.action_press("crouch")
+	var t0 := Time.get_ticks_msec()
+	while bird.phase == BirdCam.Phase.FLYING and Time.get_ticks_msec() - t0 < 8000:
+		await get_tree().process_frame
+	Input.action_release("move_back")
+	Input.action_release("crouch")
+	await get_tree().create_timer(1.5).timeout
+	print("[tower] bird %s at %s (floor at y %.1f)" % [BirdCam.Phase.keys()[bird.phase], bird.global_position, tp.y])
+	bird.set("_yaw", atan2(-out.x, -out.z) + PI)
+	bird.set("_pitch", -0.15)
+	await _frames(20)
+	_shot(dir, "60_tower_e_bird_on_top")
 	get_tree().quit()

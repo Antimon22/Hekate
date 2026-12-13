@@ -5,11 +5,18 @@ extends Node
 ##
 ## Each world scene places the player itself; it asks arrived_from() which
 ## world you came from, to put you in front of the matching door.
+##
+## A place inside a world ("in": the world's id) is travelled to like a
+## world but is not one: the lobby is the top of the tower in Shadow. Going
+## there loads Shadow (or, already in Shadow, only moves you: the world's
+## arrive(place, from)); arrived_at() tells the world which place you came
+## to. current_id() is always the world, so co-op sees everyone in Shadow
+## together, on the field or up on the tower.
 
 signal arrived(world_id: String)
 
 const WORLDS := {
-	"lobby": {"title": "Lobby", "scene": "res://worlds/lobby/lobby.tscn"},
+	"lobby": {"title": "Lobby", "in": "shadow"}, # the tower on the mountain in Shadow
 	"shadow": {"title": "Shadow", "scene": "res://worlds/shadow/shadow.tscn"},
 	"monster": {"title": "City of Life", "scene": "res://worlds/monster/monster.tscn"},
 	"highsea": {"title": "Highsea", "scene": "res://worlds/highsea/highsea.tscn"},
@@ -19,6 +26,7 @@ const ORDER := ["lobby", "shadow", "monster", "highsea"]
 
 var traveling := false
 var _from := ""
+var _at := "lobby" ## where you came to (a world or a place in one); the game starts in the lobby
 var _layer: CanvasLayer
 var _black: ColorRect
 var _title: Label
@@ -42,23 +50,41 @@ func _ready() -> void:
 	_title.add_theme_font_size_override("font_size", 54)
 	_title.add_theme_color_override("font_color", Color(0.75, 0.85, 1.0))
 	_black.add_child(_title)
-	# --world=<id>: start straight in that world instead of the lobby (tests, work on one world).
+	# --world=<id>: start straight in that world (or place) instead of the lobby (tests, work on one world).
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--world="):
 			var id := a.trim_prefix("--world=")
-			if WORLDS.has(id) and id != "lobby":
-				get_tree().change_scene_to_file.call_deferred(WORLDS[id].scene)
+			if WORLDS.has(id):
+				_at = id
+				var scene := scene_of(id)
+				if scene != ProjectSettings.get_setting("application/run/main_scene"):
+					get_tree().change_scene_to_file.call_deferred(scene)
 
 
-## The world the current scene is ("lobby", "shadow", ...; "" if none).
+## The scene of a world, or of the world a place is in.
+func scene_of(id: String) -> String:
+	var w: Dictionary = WORLDS.get(id, {})
+	if w.has("in"):
+		w = WORLDS[w.in]
+	return w.get("scene", "")
+
+
+## The world the current scene is ("shadow", "monster", ...; "" if none).
+## Never a place in a world (the lobby is in "shadow").
 func current_id() -> String:
 	var scene := get_tree().current_scene
 	if scene == null:
 		return ""
 	for id in WORLDS:
-		if WORLDS[id].scene == scene.scene_file_path:
+		if WORLDS[id].get("scene", "") == scene.scene_file_path:
 			return id
 	return ""
+
+
+## Where you came to: a world's id, or a place in it ("lobby" = the tower
+## in Shadow). The world reads it while it sets up, and in arrive().
+func arrived_at() -> String:
+	return _at
 
 
 func index_of(id: String) -> int:
@@ -79,7 +105,8 @@ func travel(to: String) -> void:
 	if traveling or not WORLDS.has(to):
 		return
 	traveling = true
-	_from = current_id()
+	_from = _at # the place you leave (the lobby, not just "shadow")
+	_at = to
 	_title.text = title_of(to)
 	var tw := create_tween()
 	tw.tween_property(_black, "modulate:a", 1.0, 0.45)
@@ -88,8 +115,12 @@ func travel(to: String) -> void:
 	# (blocking) load and the world's own set-up.
 	await get_tree().process_frame
 	await get_tree().process_frame
-	get_tree().change_scene_to_file(WORLDS[to].scene)
-	await get_tree().scene_changed
+	var scene := get_tree().current_scene
+	if scene and scene.scene_file_path == scene_of(to) and scene.has_method("arrive"):
+		scene.arrive(to, _from) # the same world: only move there, no loading
+	else:
+		get_tree().change_scene_to_file(scene_of(to))
+		await get_tree().scene_changed
 	await get_tree().process_frame
 	traveling = false
 	arrived.emit(to)
@@ -135,7 +166,7 @@ func _wait(s: float) -> void:
 func _walk_until(world: String, limit: float) -> void:
 	Input.action_press("move_forward")
 	var t := 0.0
-	while current_id() != world and t < limit:
+	while _at != world and t < limit:
 		await _wait(0.25)
 		t += 0.25
 	Input.action_release("move_forward")
@@ -149,9 +180,10 @@ func _travel_test(dir: String) -> void:
 	await _wait(4.0)
 	await _shot(dir, "1_lobby")
 	var p := FX.player as Player
-	p.global_position = Vector3(0.0, 0.05, -4.5)
+	var sd := get_tree().current_scene.find_child("Door_shadow", true, false) as Node3D # on the tower
+	p.global_position = sd.global_position + sd.global_basis.z * 4.0 + Vector3.UP * 0.05
 	p.reset_physics_interpolation()
-	p.rig.yaw = 0.0
+	p.rig.yaw = sd.global_rotation.y
 	await _wait(1.5)
 	await _shot(dir, "2_shadow_door")
 	await _walk_until("shadow", 20.0)

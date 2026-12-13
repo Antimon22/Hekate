@@ -1,14 +1,14 @@
 shader_type spatial;
 render_mode cull_disabled;
-// The lead cames of the glass roof (lobby_roof.gdshaderinc): opaque, so they
+// The lead cames of the glass roof (tower_roof.gdshaderinc): opaque, so they
 // cast the moon's shadow onto the floor; the glass between is cut away here
-// and drawn by lobby_roof_glass.gdshader.
+// and drawn by tower_roof_glass.gdshader.
 
 #include "res://shaders/include/noise.gdshaderinc"
-#include "res://worlds/lobby/lobby_roof.gdshaderinc"
+#include "res://shared/tower/tower_roof.gdshaderinc"
 
 void vertex() {
-	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wpos = VERTEX; // in the tower's own space (its meshes sit at its origin): turned with it
 }
 
 void fragment() {

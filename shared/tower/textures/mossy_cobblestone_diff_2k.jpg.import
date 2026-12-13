@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cad38hpcoogkc"
-path="res://.godot/imported/mossy_cobblestone_diff_2k.jpg-897b2cd042d51d1056a456392e3eea67.ctex"
+uid="uid://br5ic34wioqpv"
+path="res://.godot/imported/mossy_cobblestone_diff_2k.jpg-ae3072e109b70fcc999465f06b148cbb.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://worlds/lobby/textures/mossy_cobblestone_diff_2k.jpg"
-dest_files=["res://.godot/imported/mossy_cobblestone_diff_2k.jpg-897b2cd042d51d1056a456392e3eea67.ctex"]
+source_file="res://shared/tower/textures/mossy_cobblestone_diff_2k.jpg"
+dest_files=["res://.godot/imported/mossy_cobblestone_diff_2k.jpg-ae3072e109b70fcc999465f06b148cbb.ctex"]
 
 [params]
 

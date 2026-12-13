@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://detays8gx45o7"
-path="res://.godot/imported/mossy_cobblestone_nor_gl_2k.jpg-7ba23c30e954884b9306fd994f0d8257.ctex"
+uid="uid://cb66t6u8ykm0u"
+path="res://.godot/imported/mossy_cobblestone_arm_2k.jpg-cfdb428ccc81df7e6fb6ea991a345b3d.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://worlds/lobby/textures/mossy_cobblestone_nor_gl_2k.jpg"
-dest_files=["res://.godot/imported/mossy_cobblestone_nor_gl_2k.jpg-7ba23c30e954884b9306fd994f0d8257.ctex"]
+source_file="res://shared/tower/textures/mossy_cobblestone_arm_2k.jpg"
+dest_files=["res://.godot/imported/mossy_cobblestone_arm_2k.jpg-cfdb428ccc81df7e6fb6ea991a345b3d.ctex"]
 
 [params]
 

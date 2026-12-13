@@ -1,11 +1,14 @@
+class_name StoneTower
 extends Node3D
-## The lobby: the top of a round stone tower floating under the stars,
-## ringed by twelve mossy stone arches, with the doors to the worlds. In the
-## middle a wide round hole looks down through seven storeys: each floor's
-## rim rests on a ring of arches standing on the floor beneath, every ring a
-## little narrower. Outside, the tower's sheer wall is a facade of blind
-## arches, storey upon storey. Only to look at: nobody can fall in.
-## Everything but the environment, the moon and the player is built here.
+## A round stone tower (the lobby's), built in code round its own origin:
+## on top a paved floor (y = 0) ringed by twelve mossy stone arches with a
+## low wall, coping and a leaded glass roof; in the middle a wide hole looks
+## down through BASEMENTS storeys, each floor's rim carried by a ring of
+## arches on the floor beneath. Outside a facade of blind arches with a
+## cornice per storey, and the ornament (tower_ornament.gd): turrets,
+## buttresses with gargoyles, statues, urns, optionally a second tower with
+## bridges. Torches flicker on its pillars. Collision on everything you can
+## stand on; an invisible wall round the hole. Any world may use it.
 
 const RADIUS := 18.0
 const DOOR_RING := 15.8
@@ -21,51 +24,34 @@ const GALLERY := 3.0 ## behind each ring of arches, a gallery this deep
 ## middle of its arches and pillars, so they are half sunk into it.
 const FACADE_RING := RADIUS + 0.45
 const FACADE_WALL := RADIUS + 0.3
-const FLOOR_SHADER := preload("res://worlds/lobby/lobby_floor.gdshader")
-const ROCK_SHADER := preload("res://worlds/lobby/lobby_rock.gdshader")
+const FLOOR_SHADER := preload("res://shared/tower/tower_floor.gdshader")
+const ROCK_SHADER := preload("res://shared/tower/tower_rock.gdshader")
 ## Paving stones with moss (Poly Haven "Mossy Cobblestone", CC0).
-const PAVING_ALBEDO := preload("res://worlds/lobby/textures/mossy_cobblestone_diff_2k.jpg")
-const PAVING_NORMAL := preload("res://worlds/lobby/textures/mossy_cobblestone_nor_gl_2k.jpg")
-const PAVING_ARM := preload("res://worlds/lobby/textures/mossy_cobblestone_arm_2k.jpg")
+const PAVING_ALBEDO := preload("res://shared/tower/textures/mossy_cobblestone_diff_2k.jpg")
+const PAVING_NORMAL := preload("res://shared/tower/textures/mossy_cobblestone_nor_gl_2k.jpg")
+const PAVING_ARM := preload("res://shared/tower/textures/mossy_cobblestone_arm_2k.jpg")
 ## On the ground floor's arches: the spandrels walled up flat to ROOF_WALL,
 ## a low wall and a row of coping stones on that, up to ROOF_BASE, where the
 ## leaded glass roof starts; it rises ROOF_RISE to its crown.
 const ROOF_WALL := 8.6
 const ROOF_BASE := 9.8
 const ROOF_RISE := 5.5
-const LEAD_SHADER := preload("res://worlds/lobby/lobby_roof_lead.gdshader")
-const GLASS_SHADER := preload("res://worlds/lobby/lobby_roof_glass.gdshader")
-## Doors around the ring: angle (degrees, 0 = straight ahead from the start), world, glow, sealed.
-const DOORS := [
-	[0.0, "shadow", Color(0.45, 0.62, 1.0), false],
-	[-95.0, "highsea", Color(0.3, 0.75, 0.85), false],
-	[95.0, "monster", Color(0.62, 0.35, 1.0), false], # password door (HouseDoor)
-]
+const LEAD_SHADER := preload("res://shared/tower/tower_roof_lead.gdshader")
+const GLASS_SHADER := preload("res://shared/tower/tower_roof_glass.gdshader")
 const FIRE := Color(1.0, 0.55, 0.22)
-## The stained glass orb floating over the hole, a wild fire inside.
-const ORB_AT := Vector3(0.0, 6.2, 0.0)
-const ORB_R := 1.5
-const ORB_BACK := preload("res://worlds/lobby/lobby_orb_back.gdshader")
-const ORB_FRONT := preload("res://worlds/lobby/lobby_orb_front.gdshader")
-const ORB_FLAME := preload("res://worlds/lobby/lobby_orb_flame.gdshader")
-## Fresh start: between the hole and the wall, looking across the hole.
-const START := Vector3(0.0, 0.05, 14.5)
 
-@onready var player: Player = $Player
-@onready var moon: DirectionalLight3D = $MoonLight
+## Torches fade out (lights) and vanish (flames) beyond this distance; 0 = never.
+@export var fade_distance := 0.0
+## The second, lower tower and its bridges (behind +Z).
+@export var twin := true
+## Urns on the parapet, at these angles (degrees, 0 = -Z): not in front of doors.
+@export var urn_angles: Array[float] = [30.0, 60.0, 120.0, 150.0, 180.0, 210.0, 240.0, 300.0, 330.0]
+
 var _torches: Array[OmniLight3D] = []
-var _door: HouseDoor ## the locked door to City of Life
-## The password was entered once: the door stays open for this run.
-static var _door_open := false
 var _t := 0.0
-var _orb: Node3D ## floats over the hole
-var _orb_glass: Node3D ## turns slowly
-var _orb_light: OmniLight3D
-var _orb_mats: Array[ShaderMaterial] = []
 
 
 func _ready() -> void:
-	FX.moon_light = moon
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1234
 	var mat := _rock()
@@ -74,7 +60,7 @@ func _ready() -> void:
 	# the ground floor: tall arches on the outer wall, a torch on every pillar
 	_arcade(ARCH_RING, 0.0, 12, 3.2, 0.9, 0.72, 15, ROOF_WALL, 1, 2.35, -1.0, mat, rng)
 	_crown(mat, rng)
-	_collision_ring(HOLE, 64, 3.0, 0.4) # invisible: nobody falls in
+	_collision_ring(HOLE, 64, 3.0, 0.4, "HoleWall") # invisible: nobody falls in
 	_rubble(0.0, RADIUS - 1.6, RADIUS - 0.8, 8, mat, rng)
 	# below: under each hole's rim, a ring of arches carrying it
 	for k in range(1, BASEMENTS + 1):
@@ -90,84 +76,17 @@ func _ready() -> void:
 	pool.position = Vector3(0.0, -BASEMENTS * STOREY + 3.5, 0.0)
 	add_child(pool)
 	_facade(rng)
+	_wall_collision()
 	# turrets, buttresses, gargoyles, statues, urns, the second tower and its bridges
-	var towers := preload("res://worlds/lobby/lobby_towers.gd").new()
-	towers.name = "Towers"
-	towers.lobby = self
-	add_child(towers)
-	_fire_orb()
-	for d in DOORS:
-		var a := deg_to_rad(d[0])
-		if d[1] == "monster":
-			_password_door(_dir(a) * DOOR_RING, -a)
-			continue
-		var door := Portal.new()
-		door.target = d[1]
-		door.glow = d[2]
-		door.sealed = d[3]
-		if d[3]:
-			door.title = "?"
-		door.position = _dir(a) * DOOR_RING
-		door.rotation.y = -a # its front (+Z) faces the middle
-		add_child(door)
-	_place_player()
-	for a in OS.get_cmdline_user_args():
-		if a.begins_with("--doorshots=") and not get_tree().root.has_node("DoorTests"):
-			var t := preload("res://worlds/lobby/door_tests.gd").new()
-			t.name = "DoorTests"
-			t.dir = a.trim_prefix("--doorshots=")
-			get_tree().root.add_child.call_deferred(t) # outlives the world
-		if a.begins_with("--lobbyshots="):
-			var s := preload("res://worlds/lobby/lobby_shots.gd").new()
-			s.dir = a.trim_prefix("--lobbyshots=")
-			add_child.call_deferred(s)
+	var orn := preload("res://shared/tower/tower_ornament.gd").new()
+	orn.name = "Ornament"
+	orn.tower = self
+	add_child(orn)
 
 
-## Horizontal direction for an angle around the island (0 = -Z, like the doors).
+## Horizontal direction for an angle around the tower (0 = -Z).
 static func _dir(a: float) -> Vector3:
 	return Vector3(sin(a), 0.0, -cos(a))
-
-
-## The door to City of Life: locked, the password opens it.
-func _password_door(at: Vector3, yaw: float) -> void:
-	_door = HouseDoor.new()
-	_door.name = "PasswordDoor"
-	_door.target = "monster"
-	_door.password = "555"
-	_door.title = Worlds.title_of("monster")
-	_door.position = at
-	_door.rotation.y = yaw # its front (+Z) faces the middle
-	add_child(_door)
-	if _door_open or Worlds.arrived_from() == "monster":
-		_door.unlock()
-	_door.unlocked.connect(func() -> void:
-		_door_open = true
-		Net.send_event("monster_door", []))
-
-
-## Another player entered the password.
-func net_event(event: String, _from_id: int, _args: Array) -> void:
-	if event == "monster_door":
-		_door_open = true
-		_door.unlock()
-
-
-## Fresh start: by the wall, looking across the hole at the Shadow door.
-## Back from a world: just in front of that world's door, stepping away from it.
-func _place_player() -> void:
-	var from := Worlds.arrived_from()
-	var at := START
-	var yaw := 0.0
-	for d in DOORS:
-		if d[1] == from and not from.is_empty():
-			var a := deg_to_rad(d[0])
-			at = _dir(a) * (DOOR_RING - 1.8) + Vector3.UP * 0.05
-			yaw = -a + PI
-	player.global_position = at
-	player.reset_physics_interpolation()
-	player.rig.reset_view()
-	player.rig.yaw = yaw
-	player.body.rotation.y = yaw
 
 
 func _process(delta: float) -> void:
@@ -176,29 +95,28 @@ func _process(delta: float) -> void:
 		var l := _torches[i]
 		var f := 0.82 + 0.1 * sin(_t * 9.0 + i * 1.7) + 0.08 * sin(_t * 23.0 + i * 4.1)
 		l.light_energy = l.get_meta("base") * f
-	# the orb: hovers, turns slowly, its fire flickers wildly
-	_orb.position = ORB_AT + Vector3(0.12 * sin(_t * 0.37), 0.18 * sin(_t * 0.61), 0.12 * cos(_t * 0.29))
-	_orb_glass.rotation = Vector3(0.18 * sin(_t * 0.13), _t * 0.12, 0.0)
-	var fl := 0.8 + 0.12 * sin(_t * 7.3) + 0.1 * sin(_t * 17.9 + 1.3) + 0.08 * sin(_t * 31.0 + 0.4)
-	_orb_light.light_energy = 6.0 * fl
-	_orb_light.light_color = FIRE.lerp(Color(1.0, 0.32, 0.12), 0.5 + 0.5 * sin(_t * 3.1))
-	for m in _orb_mats:
-		m.set_shader_parameter("fire", fl)
-	# Safety: whoever gets below the floor somehow comes back to the start.
-	if player.global_position.y < -3.0:
-		player.global_position = START + Vector3.UP * 0.5
-		player.velocity = Vector3.ZERO
-		player.reset_physics_interpolation()
 
 
-## Joined on top of another player (both start at the same spot): step aside.
-func make_room(other: Vector3) -> void:
-	player.global_position = other + Vector3(2.5, 0.0, 0.0)
-	player.velocity = Vector3.ZERO
-	player.reset_physics_interpolation()
+## The outer wall from the bottom up to the floor: a ring of boxes, so birds
+## do not fly into it between the pillars of the facade.
+func _wall_collision() -> void:
+	var body := StaticBody3D.new()
+	body.name = "Wall"
+	add_child(body)
+	var bottom := -BASEMENTS * STOREY - SLAB
+	var n := 48
+	for i in n:
+		var a := TAU * i / n
+		var cs := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(TAU * FACADE_WALL / n + 0.1, -bottom, 1.0)
+		cs.shape = box
+		cs.position = _dir(a) * (FACADE_WALL - 0.5) + Vector3.UP * bottom * 0.5
+		cs.rotation.y = -a
+		body.add_child(cs)
 
 
-## Weathered stone with moss on what faces up (lobby_rock.gdshader).
+## Weathered stone with moss on what faces up (tower_rock.gdshader).
 func _rock(tint := 1.0, moss := 1.0, grain := 1.0) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = ROCK_SHADER
@@ -209,7 +127,7 @@ func _rock(tint := 1.0, moss := 1.0, grain := 1.0) -> ShaderMaterial:
 	return m
 
 
-## Paving (lobby_floor.gdshader); the radii place its wear, moss and dark rim.
+## Paving (tower_floor.gdshader); the radii place its wear, moss and dark rim.
 func _flagstones(hole: float, ring_a: float, ring_b: float, outer: float, moss := 1.0) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = FLOOR_SHADER
@@ -298,7 +216,7 @@ static func _outer(k: int) -> float:
 
 
 ## The tower's sheer outer wall: a blind arcade on every storey, the arches
-## in the same stone as the lobby's, with a cornice at each floor.
+## in the same stone as the arches on top, with a cornice at each floor.
 func _facade(rng: RandomNumberGenerator) -> void:
 	var mat := _rock(0.9, 0.9)
 	var ledge := _rock(0.85, 1.3)
@@ -354,8 +272,9 @@ func _parapet() -> void:
 
 
 ## A ring of box colliders (radius r, n boxes, height h, thickness t) on the floor.
-func _collision_ring(r: float, n: int, h: float, t: float) -> void:
+func _collision_ring(r: float, n: int, h: float, t: float, body_name := "Ring") -> void:
 	var body := StaticBody3D.new()
+	body.name = body_name
 	add_child(body)
 	for i in n:
 		var a := TAU * i / n
@@ -495,8 +414,8 @@ static func _roof_n(p: Vector3) -> Vector3:
 	return Vector3(-dx / (2.0 * e), 1.0, -dz / (2.0 * e)).normalized()
 
 
-## The leaded glass roof: clear panes (lobby_roof_glass.gdshader) held by
-## lead cames in a flower (lobby_roof_lead.gdshader, which casts the moon's
+## The leaded glass roof: clear panes (tower_roof_glass.gdshader) held by
+## lead cames in a flower (tower_roof_lead.gdshader, which casts the moon's
 ## shadows), on iron ribs over the pillars and two iron rings.
 func _glass_roof() -> void:
 	var apothem := ARCH_RING * cos(PI / 12.0)
@@ -650,132 +569,7 @@ func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: V
 			st.add_vertex(v)
 
 
-## The stained glass orb: two shells of the same sphere, the far side drawn
-## first, then the fire, then the near side (render_priority), so the flames
-## show through the coloured panes. A flickering light inside.
-func _fire_orb() -> void:
-	_orb = Node3D.new()
-	_orb.name = "FireOrb"
-	_orb.position = ORB_AT
-	add_child(_orb)
-	_orb_glass = Node3D.new()
-	_orb.add_child(_orb_glass)
-	var sphere := SphereMesh.new()
-	sphere.radius = ORB_R
-	sphere.height = ORB_R * 2.0
-	sphere.radial_segments = 96
-	sphere.rings = 48
-	for i in 2:
-		var m := ShaderMaterial.new()
-		m.shader = ORB_BACK if i == 0 else ORB_FRONT
-		m.render_priority = -1 if i == 0 else 1
-		_orb_mats.append(m)
-		var mi := _mesh(sphere, m, Vector3.ZERO, _orb_glass)
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# iron caps at the poles, where it was blown and closed
-	var iron := StandardMaterial3D.new()
-	iron.albedo_color = Color(0.1, 0.09, 0.09)
-	iron.metallic = 0.6
-	iron.roughness = 0.5
-	for y in [-1.0, 1.0]:
-		var cap := CylinderMesh.new()
-		cap.top_radius = 0.3 if y > 0 else 0.36
-		cap.bottom_radius = 0.36 if y > 0 else 0.3
-		cap.height = 0.14
-		var ci := _mesh(cap, iron, Vector3.UP * y * (ORB_R - 0.05), _orb_glass)
-		ci.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_wild_fire(_orb)
-	_orb_light = OmniLight3D.new()
-	_orb_light.light_color = FIRE
-	_orb_light.light_energy = 3.2
-	_orb_light.omni_range = 24.0
-	_orb_light.omni_attenuation = 1.3
-	_orb_light.shadow_enabled = true
-	_orb.add_child(_orb_light)
-
-
-## The fire in the orb: a tall flame (lobby_orb_flame.gdshader, a wide
-## orange one and a hot core before it, each flickering on its own), small
-## flames dancing at its foot, embers whirling.
-func _wild_fire(parent: Node3D) -> void:
-	for i in 2:
-		var quad := QuadMesh.new()
-		quad.size = Vector2(1.5, 2.3) if i == 0 else Vector2(0.95, 1.6)
-		var m := ShaderMaterial.new()
-		m.shader = ORB_FLAME
-		m.set_shader_parameter("seed", 0.0 if i == 0 else 3.7)
-		m.set_shader_parameter("strength", 2.4 if i == 0 else 3.6)
-		_orb_mats.append(m)
-		var q := _mesh(quad, m, Vector3(0.0, -0.95 + quad.size.y * 0.5, 0.0), parent)
-		q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		q.sorting_offset = 0.01 * i # the core in front of the wide flame
-	for kind in 2: # 0: little flames at the foot, 1: embers
-		var flames := kind == 0
-		var p := GPUParticles3D.new()
-		p.amount = 36 if flames else 60
-		p.lifetime = 0.4 if flames else 1.3
-		p.local_coords = true
-		p.position = Vector3.DOWN * (0.85 if flames else 0.3)
-		var pm := ParticleProcessMaterial.new()
-		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-		pm.emission_sphere_radius = 0.3 if flames else 0.6
-		pm.direction = Vector3.UP
-		pm.spread = 25.0 if flames else 180.0
-		pm.initial_velocity_min = 0.4 if flames else 0.2
-		pm.initial_velocity_max = 1.0 if flames else 0.7
-		pm.gravity = Vector3(0.0, 1.5 if flames else 0.0, 0.0)
-		pm.damping_min = 0.0 if flames else 0.3
-		pm.damping_max = 0.0 if flames else 0.6
-		pm.turbulence_enabled = true
-		pm.turbulence_noise_strength = 2.0
-		pm.turbulence_noise_scale = 1.2
-		pm.turbulence_noise_speed = Vector3(0.0, 1.5, 0.0)
-		pm.turbulence_influence_min = 0.15 if flames else 0.4
-		pm.turbulence_influence_max = 0.35 if flames else 0.8
-		pm.scale_min = 0.6 if flames else 0.5
-		pm.scale_max = 1.4 if flames else 1.0
-		var curve := CurveTexture.new()
-		var c := Curve.new()
-		if flames:
-			c.add_point(Vector2(0.0, 0.5))
-			c.add_point(Vector2(0.2, 1.0))
-			c.add_point(Vector2(1.0, 0.0))
-		else:
-			c.add_point(Vector2(0.0, 1.0))
-			c.add_point(Vector2(1.0, 0.2))
-		curve.curve = c
-		pm.scale_curve = curve
-		var ramp := GradientTexture1D.new()
-		var g := Gradient.new()
-		if flames:
-			g.set_color(0, Color(1.0, 0.95, 0.7, 1.0))
-			g.set_color(1, Color(0.3, 0.04, 0.01, 0.0))
-			g.add_point(0.25, Color(1.0, 0.6, 0.15, 0.95))
-			g.add_point(0.6, Color(0.9, 0.22, 0.04, 0.7))
-		else:
-			g.set_color(0, Color(1.0, 0.8, 0.4, 1.0))
-			g.set_color(1, Color(1.0, 0.25, 0.05, 0.0))
-		ramp.gradient = g
-		pm.color_ramp = ramp
-		p.process_material = pm
-		var quad := QuadMesh.new()
-		quad.size = Vector2.ONE * (0.3 if flames else 0.05)
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-		mat.vertex_color_use_as_albedo = true
-		mat.albedo_texture = _soft_dot()
-		mat.albedo_color = Color(0.9, 0.9, 0.9) if flames else Color(3.0, 3.0, 3.0)
-		quad.material = mat
-		p.draw_pass_1 = quad
-		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		p.visibility_aabb = AABB(Vector3(-2, -2, -2), Vector3(4, 4, 4))
-		parent.add_child(p)
-
-
-## A torch on an iron arm, fixed to the inner face of a pillar (out = into the lobby).
+## A torch on an iron arm, fixed to the inner face of a pillar (out = away from the pillar).
 func _sconce(at: Vector3, out: Vector3, energy: float) -> void:
 	var iron := StandardMaterial3D.new()
 	iron.albedo_color = Color(0.1, 0.09, 0.09)
@@ -784,11 +578,11 @@ func _sconce(at: Vector3, out: Vector3, energy: float) -> void:
 	var plate := BoxMesh.new()
 	plate.size = Vector3(0.22, 0.45, 0.04)
 	var pl := _mesh(plate, iron, at - out * 0.2 + Vector3.DOWN * 0.25)
-	pl.look_at_from_position(pl.position, pl.position + out)
+	pl.basis = Basis.looking_at(out)
 	var arm := BoxMesh.new()
 	arm.size = Vector3(0.05, 0.05, 0.32)
 	var am := _mesh(arm, iron, at - out * 0.07 + Vector3.DOWN * 0.17)
-	am.look_at_from_position(am.position, am.position + out + Vector3.UP * 0.6)
+	am.basis = Basis.looking_at(out + Vector3.UP * 0.6)
 	var cup := CylinderMesh.new()
 	cup.top_radius = 0.2
 	cup.bottom_radius = 0.1
@@ -801,6 +595,7 @@ func _sconce(at: Vector3, out: Vector3, energy: float) -> void:
 	light.set_meta("base", energy)
 	light.omni_range = 9.0
 	light.shadow_enabled = false
+	_fade(light)
 	light.position = at + Vector3.UP * 0.36 + out * 0.15
 	add_child(light)
 	_torches.append(light)
@@ -850,6 +645,8 @@ func _flame(at: Vector3, size: float) -> void:
 	quad.material = mat
 	p.draw_pass_1 = quad
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if fade_distance > 0.0:
+		p.visibility_range_end = fade_distance * 1.5
 	add_child(p)
 
 
@@ -865,3 +662,11 @@ static func _soft_dot() -> GradientTexture2D:
 		g.set_color(1, Color(1, 1, 1, 0))
 		_dot.gradient = g
 	return _dot
+
+
+## A light that goes out with distance (fade_distance), if the world wants it.
+func _fade(light: Light3D) -> void:
+	if fade_distance > 0.0:
+		light.distance_fade_enabled = true
+		light.distance_fade_begin = fade_distance
+		light.distance_fade_length = fade_distance * 0.3

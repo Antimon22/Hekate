@@ -1,5 +1,5 @@
 extends Node
-## --doorshots=<dir>: the locked door in the lobby, the password, the trip to
+## --doorshots=<dir> (with --world=lobby): the locked door in the lobby, the password, the trip to
 ## City of Life and back, with screenshots.
 
 var dir := ""
@@ -9,7 +9,7 @@ func _ready() -> void:
 	DirAccess.make_dir_recursive_absolute(dir)
 	DebugOverlay.visible = false
 	await _wait(5.0)
-	var door := get_tree().current_scene.get_node("PasswordDoor") as HouseDoor
+	var door := get_tree().current_scene.find_child("PasswordDoor", true, false) as HouseDoor
 	var front := door.global_basis.z
 	var p := FX.player as Player
 	print("[door] at %s" % door.global_position)
@@ -41,7 +41,7 @@ func _ready() -> void:
 	p = FX.player as Player
 	p.rig.yaw += PI
 	await _wait(1.5)
-	await _walk_until("lobby", 6.0)
+	await _walk_until("shadow", 6.0) # the lobby is on the tower in Shadow
 	await _wait(3.0)
 	print("[door] back in %s at %s" % [Worlds.current_id(), FX.player.global_position])
 	await _shot("9_back")

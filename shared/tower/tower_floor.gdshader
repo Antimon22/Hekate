@@ -1,5 +1,5 @@
 shader_type spatial;
-// The lobby floors: small old paving stones with moss in the joints
+// The tower's floors (StoneTower): small old paving stones with moss in the joints
 // (textures/mossy_cobblestone_*, Poly Haven, CC0), laid in world XZ. Two
 // layers turned against each other hide the repetition; on top, our own
 // moss grows thick in patches and by the wall, the stones are walked pale
@@ -29,7 +29,7 @@ varying vec3 wpos;
 varying vec3 wnrm;
 
 void vertex() {
-	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wpos = VERTEX; // in the tower's own space (its meshes sit at its origin): turned with it
 	wnrm = normalize(MODEL_NORMAL_MATRIX * NORMAL);
 }
 

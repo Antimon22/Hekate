@@ -14,7 +14,7 @@ config_version=5
 
 config/name="Shadowfeel"
 config/description="Moonlit field of tall grass. Effect-driven prototype."
-run/main_scene="res://worlds/lobby/lobby.tscn"
+run/main_scene="res://worlds/shadow/shadow.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
 
 [autoload]

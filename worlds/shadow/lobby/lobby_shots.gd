@@ -1,9 +1,11 @@
 extends Node
-## --lobbyshots=<dir>: screenshots of the lobby from a few fixed cameras,
+## --lobbyshots=<dir> (with --world=lobby): screenshots of the lobby on the
+## tower in Shadow from a few fixed cameras (in the tower's own space),
 ## then the player walks from the start straight at the shaft (through the
 ## middle of an arch) and must be stopped at the rim (printed), quit.
 
 var dir := ""
+var lobby: Node3D ## the tower_lobby node: its space is the tower's
 const VIEWS := [
 	["1_start", Vector3(0.0, 1.7, 14.5), Vector3(0.0, 0.0, -13.0)],
 	["2_into_hole", Vector3(0.0, 2.2, 11.0), Vector3(0.0, -10.0, 2.0)],
@@ -35,7 +37,7 @@ func _ready() -> void:
 	p.process_mode = Node.PROCESS_MODE_DISABLED
 	await _wait(3.0)
 	for v in VIEWS:
-		cam.look_at_from_position(v[1], v[2])
+		cam.look_at_from_position(lobby.to_global(v[1]), lobby.to_global(v[2]))
 		cam.make_current()
 		await _wait(1.0)
 		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [dir, v[0]])
@@ -43,16 +45,16 @@ func _ready() -> void:
 	cam.queue_free()
 	p.process_mode = Node.PROCESS_MODE_INHERIT
 	# Run at the shaft: the rim must hold.
-	p.global_position = Vector3(0.0, 0.05, 14.5)
+	p.global_position = lobby.to_global(Vector3(0.0, 0.05, 14.5))
 	p.velocity = Vector3.ZERO
 	p.reset_physics_interpolation()
-	p.rig.yaw = 0.0
+	p.rig.yaw = lobby.global_rotation.y
 	await _wait(0.5)
 	Input.action_press("move_forward")
 	await _wait(4.0)
 	Input.action_release("move_forward")
 	await _wait(0.5)
-	var pos := p.global_position
+	var pos := lobby.to_local(p.global_position)
 	print("[rim] after running at the shaft: r %.2f  y %.2f  (%s)" % [Vector2(pos.x, pos.z).length(), pos.y,
 		"held" if pos.y > -0.5 else "FELL"])
 	get_tree().quit()
