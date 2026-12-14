@@ -1,11 +1,12 @@
 shader_type canvas_item;
 // Film look for City of Life: a touch of sharpening, cool shadows against warm
-// light, darker corners and fine grain. One pass over the finished picture.
+// light, an S-curve, darker corners and fine grain. One pass over the finished picture.
 
 uniform sampler2D screen : hint_screen_texture, filter_linear;
 uniform float sharpen = 0.35;
 uniform float vignette = 0.24;
 uniform float grain = 0.018;
+uniform float contrast = 0.3;
 uniform vec2 sun_uv = vec2(-2.0); // where the sun is in the picture
 uniform float sun_amount = 0.0;   // 0 when hidden or behind you
 
@@ -40,7 +41,10 @@ void fragment() {
 		+ texture(screen, SCREEN_UV + vec2(0.0, px.y)).rgb + texture(screen, SCREEN_UV - vec2(0.0, px.y)).rgb;
 	c += clamp(c - around * 0.25, -0.08, 0.08) * sharpen;
 	float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-	c += mix(vec3(-0.006, 0.002, 0.014), vec3(0.016, 0.008, -0.012), smoothstep(0.1, 0.7, l));
+	// Cool, deep shadows against warm light, then a gentle S-curve for contrast.
+	c += mix(vec3(-0.01, 0.0, 0.018), vec3(0.018, 0.008, -0.014), smoothstep(0.08, 0.7, l));
+	vec3 cc = clamp(c, 0.0, 1.0);
+	c = mix(c, cc * cc * (3.0 - 2.0 * cc), contrast);
 	c += flare(SCREEN_UV, SCREEN_PIXEL_SIZE.y / SCREEN_PIXEL_SIZE.x) * (1.0 - c * 0.5);
 	vec2 d = SCREEN_UV - 0.5;
 	c *= 1.0 - vignette * smoothstep(0.25, 0.75, length(d));

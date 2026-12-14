@@ -63,6 +63,10 @@ func _ready() -> void:
 			var e := preload("res://worlds/monster/explore_tests.gd").new()
 			e.dir = a.trim_prefix("--explore=")
 			add_child(e)
+		if a.begins_with("--vergleich="):
+			var vg := preload("res://worlds/monster/vergleich_tests.gd").new()
+			vg.dir = a.trim_prefix("--vergleich=")
+			add_child(vg)
 		if a.begins_with("--monstershots="):
 			var t := preload("res://worlds/monster/monster_tests.gd").new()
 			t.dir = a.trim_prefix("--monstershots=")
