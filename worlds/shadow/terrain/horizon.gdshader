@@ -215,7 +215,7 @@ void fragment() {
 			if (close > 0.0 && turf > 0.01) { // thatch fibres catch a little light (as in the field)
 				float th0 = thatch(p);
 				vec2 grad = vec2(thatch(p + vec2(0.01, 0.0)) - th0, thatch(p + vec2(0.0, 0.01)) - th0) * close * turf;
-				nr = normalize(nr + vec3(grad.x, 0.0, grad.y) * 0.6);
+				nr = normalize(nr + vec3(grad.x, 0.0, grad.y) * 0.25); // softer than the field's: no blades over it
 			}
 			NORMAL = normalize((VIEW_MATRIX * vec4(nr, 0.0)).xyz);
 		}

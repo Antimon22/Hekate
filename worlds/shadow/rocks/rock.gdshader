@@ -29,12 +29,17 @@ varying vec3 w_nrm;
 varying float v_cav;
 varying float v_moss;
 varying float v_seed;
+// Rocks out on the hills (HorizonRocks, MultiMesh) bring the ground height
+// under them in INSTANCE_CUSTOM.r: the field's height map ends at its edge.
+uniform bool custom_ground = false;
+varying float v_ground;
+
 
 // Where moss can grow, before the fine breakup (0..1).
-float moss_field(vec3 p, vec3 n, float cav, float seed) {
+float moss_field(vec3 p, vec3 n, float cav, float seed, float ground) {
 	float top = smoothstep(-0.15, 0.7, n.y); // tops catch the damp and the litter
 	float shade = smoothstep(-0.3, 0.9, dot(n, damp_dir)) * 0.45;
-	float foot = (1.0 - smoothstep(0.0, 0.5, p.y - fx_terrain_height(p.xz))) * 0.5;
+	float foot = (1.0 - smoothstep(0.0, 0.5, p.y - ground)) * 0.5;
 	float hollow = clamp((cav - 0.5) * 2.0, 0.0, 1.0) * 0.4;
 	float patches = fx_fbm3(p * 0.7 + seed * 17.0, 3); // some stones carry a lot, others little
 	float m = (top * 1.05 + shade + foot + hollow) * moss_amount * 1.5;
@@ -47,7 +52,8 @@ void vertex() {
 	w_nrm = normalize(mat3(MODEL_MATRIX) * NORMAL);
 	v_cav = COLOR.r;
 	v_seed = fx_hash13(MODEL_MATRIX[3].xyz);
-	v_moss = moss_field(w_pos, w_nrm, v_cav, v_seed);
+	v_ground = custom_ground ? INSTANCE_CUSTOM.r : 0.0;
+	v_moss = moss_field(w_pos, w_nrm, v_cav, v_seed, custom_ground ? v_ground : fx_terrain_height(w_pos.xz));
 	// Raise the cushions: lumpy, thickest in the middle of a patch.
 	float scale = length(MODEL_MATRIX[0].xyz);
 	float lumps = 0.55 + 0.45 * fx_vnoise3(w_pos * 7.0);
@@ -85,7 +91,7 @@ void fragment() {
 	stone *= mix(1.0, 0.45, clamp((cav - 0.5) * 2.2, 0.0, 1.0));
 	stone *= 1.0 + 0.12 * smoothstep(0.3, 1.0, n.y);
 	// Dirt and damp at the foot, where soil splashes up.
-	float above = p.y - fx_terrain_height(p.xz);
+	float above = p.y - (custom_ground ? v_ground : fx_terrain_height(p.xz));
 	stone = mix(soil_color, stone, smoothstep(0.02, 0.35, above + (grain - 0.5) * 0.1));
 
 	// --- Lichen (only on bare stone, mostly the drier lit side) ---

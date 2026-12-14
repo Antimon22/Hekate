@@ -56,6 +56,14 @@ func _ready() -> void:
 	add_child(horizon)
 	_horizon = horizon
 	_place_tower()
+	# Boulders and erratics out on the hills and the mountain's flanks.
+	var hill_rocks := HorizonRocks.new()
+	hill_rocks.name = "HorizonRocks"
+	hill_rocks.horizon = horizon
+	hill_rocks.field_half = terrain.size_m * 0.5
+	if horizon.plateau != Vector3.INF: # not on the tower's level top
+		hill_rocks.keep_clear = Vector3(horizon.plateau.x, horizon.plateau.z, horizon.plateau_radius * 1.9)
+	add_child(hill_rocks)
 	var path := FootPath.new()
 	path.name = "FootPath"
 	path.terrain = terrain

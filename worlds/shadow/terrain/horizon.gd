@@ -21,6 +21,12 @@ extends Node3D
 ## node "Terrain") pushes all rings out or in by the difference.
 @export var designed_half := 768.0
 @export var shader: Shader = preload("res://worlds/shadow/terrain/horizon.gdshader")
+## The meadow's relief on the hills and the chain, so where you walk out of
+## the field the ground goes on rolling as it does there (m).
+@export var knoll_height := 16.0
+@export var mid_height := 6.0
+@export var bump_height := 1.8
+@export var chain_relief := 1.5 ## stronger on the mountain's flanks
 
 @export_group("Mountains")
 ## A mountain range on the skyline. Direction as a camera yaw (radians); the
@@ -58,6 +64,8 @@ var _mats: Array[ShaderMaterial] = [] ## for set_haze
 var _haze: Array[float] = []
 var _vol: Array[float] = [] ## volumetric part of the haze (field fog copy), per material
 var _ground: StaticBody3D ## collision of the hills, the chain and the mountains
+var _rn: Array = [] ## relief noises (main thread)
+var _bands := [] ## per-work-item results of _rows
 
 
 func _ready() -> void:
@@ -72,6 +80,16 @@ func _ready() -> void:
 			M.r1 += shift
 			moved.append(M)
 		layers = moved
+	_rn = _relief_noises()
+	# The rings you can walk out onto: the meadow's relief, and meshes fine
+	# enough to show it (8 m apart at the field's edge, wider further out).
+	layers[0]["relief"] = 1.0
+	layers[0]["segs"] = 1440
+	layers[0]["radii"] = _radii(layers[0].r0, layers[0].r1, 8.0, 1.015)
+	if layers.size() > 1:
+		layers[1]["relief"] = 0.7
+		layers[1]["segs"] = 1080
+		layers[1]["radii"] = _radii(layers[1].r0, layers[1].r1, 12.0, 1.02)
 	var hill_mat := ShaderMaterial.new()
 	hill_mat.shader = shader
 	var tree_mat := ShaderMaterial.new()
@@ -106,33 +124,101 @@ func _ready() -> void:
 		_build_mountains(mtn_mat)
 		if not chain_rows.is_empty():
 			_build_chain(mtn_mat)
+	if _ground:
+		add_child(_ground)
 	print("Horizon built in %d ms" % (Time.get_ticks_msec() - t0))
 
 
-func _height(L: Dictionary, noise: FastNoiseLite, a: float, r: float) -> float:
+func _height(L: Dictionary, noise: FastNoiseLite, a: float, r: float, rn: Array) -> float:
 	var u := clampf((r - L.r0) / (L.r1 - L.r0), 0.0, 1.0)
 	# Rise from under the previous ring, crest around the middle, fall away
 	# behind (hidden by the next ring).
 	var profile := pow(sin(PI * u), 0.6)
-	var hill := noise.get_noise_2d(cos(a) * r, sin(a) * r) * 0.5 + 0.5
+	var x := cos(a) * r
+	var z := sin(a) * r
+	var hill := noise.get_noise_2d(x, z) * 0.5 + 0.5
 	hill = smoothstep(0.15, 0.95, hill)
 	var start: float = edge_height if L.r0 <= layers[0].r0 else -30.0
-	return lerpf(start if u < 0.5 else -30.0, L.base + L.amp * hill, profile)
+	var h := lerpf(start if u < 0.5 else -30.0, L.base + L.amp * hill, profile)
+	# The meadow's own knolls and bumps on top (not at the inner edge, under the field).
+	var k: float = L.get("relief", 0.0) * smoothstep(0.02, 0.18, u) * smoothstep(1.0, 0.8, u)
+	if k > 0.0:
+		h += _relief(rn, x, z) * k
+	return h
+
+
+## Knolls and bumps like the field's ground (terrain.gd: hills 13 m every
+## ~220 m, detail ~1.2 m every ~30 m), plus a middle scale between them.
+## Fresh noise objects per thread (they do not share well).
+func _relief_noises() -> Array:
+	var out := []
+	for spec in [[0.0045, 4, 0], [0.013, 3, 1], [0.035, 2, 2]]:
+		var n := FastNoiseLite.new()
+		n.seed = noise_seed + 900 + spec[2]
+		n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+		n.frequency = spec[0]
+		n.fractal_octaves = spec[1]
+		out.append(n)
+	return out
+
+
+func _relief(rn: Array, x: float, z: float) -> float:
+	return (rn[0] as FastNoiseLite).get_noise_2d(x, z) * knoll_height \
+		+ (rn[1] as FastNoiseLite).get_noise_2d(x, z) * mid_height \
+		+ (rn[2] as FastNoiseLite).get_noise_2d(x, z) * bump_height
+
+
+## Radii from r0 to r1: `step` metres apart at first, each step `growth` times
+## the last (fine where you walk and look closest, coarse far out); from
+## `fine_to` on (if given) the steps start growing only there.
+static func _radii(r0: float, r1: float, step: float, growth: float, fine_to := 0.0) -> PackedFloat32Array:
+	var out := PackedFloat32Array([r0])
+	var r := r0
+	while r < r1:
+		r = minf(r + step, r1)
+		out.append(r)
+		if r >= fine_to:
+			step *= growth
+	return out
+
+
+## Rows of points, one per angle (`count` of them), computed on all cores:
+## make.call(i, ctx) -> PackedVector3Array, where ctx = ctx_fn.call() is made
+## once per work item (its own noise objects).
+func _rows(count: int, make: Callable, ctx_fn: Callable) -> Array[PackedVector3Array]:
+	var bands := 48
+	_bands = []
+	_bands.resize(bands)
+	var work := func(b: int) -> void:
+		var ctx = ctx_fn.call()
+		var part: Array[PackedVector3Array] = []
+		for i in range(b * count / bands, (b + 1) * count / bands):
+			part.append(make.call(i, ctx))
+		_bands[b] = part
+	var task := WorkerThreadPool.add_group_task(work, bands, -1, true, "horizon")
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	var rows: Array[PackedVector3Array] = []
+	for part in _bands:
+		rows.append_array(part)
+	_bands = []
+	return rows
 
 
 func _build_hills(L: Dictionary, noise: FastNoiseLite, mat: Material, li: int) -> void:
-	var radial := 28
-	var rows: Array[PackedVector3Array] = []
-	for ai in angular_segments + 1:
-		var a := TAU * ai / angular_segments
+	var segs: int = L.get("segs", angular_segments)
+	var radii: PackedFloat32Array = L.get("radii", PackedFloat32Array())
+	if radii.is_empty():
+		for ri in 29: # denser rings near the inner edge, where the slope is seen closest
+			radii.append(lerpf(L.r0, L.r1, pow(ri / 28.0, 1.3)))
+	var make := func(ai: int, ctx: Array) -> PackedVector3Array:
+		var a := TAU * ai / segs
 		var row := PackedVector3Array()
-		for ri in radial + 1:
-			# Denser rings near the inner edge, where the slope is seen closest.
-			var u := pow(float(ri) / radial, 1.3)
-			var r: float = lerpf(L.r0, L.r1, u)
-			row.append(Vector3(cos(a) * r, _height(L, noise, a, r), sin(a) * r))
-		rows.append(row)
-	_add_mesh("Hills%d" % li, _grid(rows), mat, true)
+		for r in radii:
+			row.append(Vector3(cos(a) * r, _height(L, ctx[0], a, r, ctx[1]), sin(a) * r))
+		return row
+	var ctx_fn := func() -> Array: return [noise.duplicate(), _relief_noises()]
+	var rows := _rows(segs + 1, make, ctx_fn)
+	_add_surface("Hills%d" % li, _grid(rows), mat)
 
 
 ## Woods and hedgerows: a band of tree cards on the near slope of the ring,
@@ -154,7 +240,7 @@ func _build_trees(L: Dictionary, noise: FastNoiseLite, mat: Material, li: int) -
 		var t := float(i) / n
 		var u := 0.22 + 0.16 * wander.get_noise_1d(t * 9.0)
 		var r: float = lerpf(L.r0, L.r1, u)
-		var p := Vector3(cos(a) * r, _height(L, noise, a, r), sin(a) * r)
+		var p := Vector3(cos(a) * r, _height(L, noise, a, r, _rn), sin(a) * r)
 		# Woods come and go; their height ramps down at each end.
 		var on := wander.get_noise_1d(t * 15.0 + 40.0) * 0.5 + 0.5
 		var s := smoothstep(1.0 - L.cover, 1.0 - L.cover + 0.1, on)
@@ -177,35 +263,79 @@ func _build_trees(L: Dictionary, noise: FastNoiseLite, mat: Material, li: int) -
 
 
 ## Rows of points (one row per angle, each outward along it) as one indexed
-## mesh with smooth normals.
-func _grid(rows: Array[PackedVector3Array]) -> ArrayMesh:
+## mesh with smooth normals, and its collision in pieces (one per work item);
+## built on all cores. Returns [mesh, shapes].
+func _grid(rows: Array[PackedVector3Array]) -> Array:
+	var n := rows.size()
 	var w := rows[0].size()
+	var bands := mini(48, n - 1)
+	_bands = []
+	_bands.resize(bands)
+	var work := func(b: int) -> void:
+		var a0 := b * (n - 1) / bands
+		var a1 := (b + 1) * (n - 1) / bands # quads between rows a0 .. a1
+		var v1 := a1 if b < bands - 1 else n # the last piece also takes the last row
+		var verts := PackedVector3Array()
+		var nrm := PackedVector3Array()
+		verts.resize((v1 - a0) * w)
+		nrm.resize((v1 - a0) * w)
+		var k := 0
+		for ai in range(a0, v1):
+			var row := rows[ai]
+			var prev := rows[maxi(ai - 1, 0)]
+			var next := rows[mini(ai + 1, n - 1)]
+			for ri in w:
+				var across := next[ri] - prev[ri]
+				var along := row[mini(ri + 1, w - 1)] - row[maxi(ri - 1, 0)]
+				var nn := along.cross(across).normalized()
+				verts[k] = row[ri]
+				nrm[k] = -nn if nn.y < 0.0 else nn
+				k += 1
+		var idx := PackedInt32Array()
+		idx.resize((a1 - a0) * (w - 1) * 6)
+		var faces := PackedVector3Array()
+		faces.resize(idx.size())
+		k = 0
+		for ai in range(a0, a1):
+			var r0 := rows[ai]
+			var r1 := rows[ai + 1]
+			var a := ai * w
+			var c := a + w
+			for ri in w - 1:
+				idx[k] = a + ri; idx[k + 1] = c + ri; idx[k + 2] = c + ri + 1
+				idx[k + 3] = a + ri; idx[k + 4] = c + ri + 1; idx[k + 5] = a + ri + 1
+				faces[k] = r0[ri]; faces[k + 1] = r1[ri]; faces[k + 2] = r1[ri + 1]
+				faces[k + 3] = r0[ri]; faces[k + 4] = r1[ri + 1]; faces[k + 5] = r0[ri + 1]
+				k += 6
+		var shape := ConcavePolygonShape3D.new()
+		shape.backface_collision = true
+		shape.set_faces(faces)
+		_bands[b] = [verts, nrm, idx, shape]
+	var task := WorkerThreadPool.add_group_task(work, bands, -1, true, "horizon mesh")
+	WorkerThreadPool.wait_for_group_task_completion(task)
 	var verts := PackedVector3Array()
-	for row in rows:
-		verts.append_array(row)
+	var nrm := PackedVector3Array()
 	var idx := PackedInt32Array()
-	idx.resize((rows.size() - 1) * (w - 1) * 6)
-	var k := 0
-	for ai in rows.size() - 1:
-		var a := ai * w
-		var b := a + w
-		for ri in w - 1:
-			idx[k] = a + ri; idx[k + 1] = b + ri; idx[k + 2] = b + ri + 1
-			idx[k + 3] = a + ri; idx[k + 4] = b + ri + 1; idx[k + 5] = a + ri + 1
-			k += 6
+	var shapes := []
+	for part in _bands:
+		verts.append_array(part[0])
+		nrm.append_array(part[1])
+		idx.append_array(part[2])
+		shapes.append(part[3])
+	_bands = []
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = nrm
 	arrays[Mesh.ARRAY_INDEX] = idx
-	var raw := ArrayMesh.new()
-	raw.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var st := SurfaceTool.new()
-	st.create_from(raw, 0)
-	st.generate_normals()
-	return st.commit()
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return [mesh, shapes]
 
 
-func _add_mesh(n: String, mesh: Mesh, mat: Material, solid := false) -> void:
+## A surface of the horizon; with shapes (from _grid) you can walk on it
+## (the tree lines are only cards).
+func _add_mesh(n: String, mesh: Mesh, mat: Material, shapes := []) -> void:
 	var mi := MeshInstance3D.new()
 	mi.name = n
 	mi.mesh = mesh
@@ -213,21 +343,23 @@ func _add_mesh(n: String, mesh: Mesh, mat: Material, solid := false) -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.extra_cull_margin = 50.0
 	add_child(mi)
-	if not solid: # the tree lines are only cards; hills and mountains you can walk on
+	if shapes.is_empty():
 		return
 	if _ground == null:
 		_ground = StaticBody3D.new()
 		_ground.name = "Ground"
 		_ground.collision_layer = 1
-		_ground.collision_mask = 0
-		add_child(_ground)
-	var shape := ConcavePolygonShape3D.new()
-	shape.backface_collision = true
-	shape.set_faces(mesh.get_faces())
-	var col := CollisionShape3D.new()
-	col.name = n
-	col.shape = shape
-	_ground.add_child(col)
+		_ground.collision_mask = 0 # into the tree at the end of _ready, all shapes at once
+	for i in shapes.size():
+		var col := CollisionShape3D.new()
+		col.name = "%s%d" % [n, i]
+		col.shape = shapes[i]
+		_ground.add_child(col)
+
+
+## _grid's result as a walkable surface.
+func _add_surface(n: String, grid: Array, mat: Material) -> void:
+	_add_mesh(n, grid[0], mat, grid[1])
 
 
 # --- Mountain range -------------------------------------------------------------
@@ -257,7 +389,7 @@ func _build_mountains(mat: Material) -> void:
 			var p := dir * r
 			row.append(Vector3(p.x, _mountain_height(ridges, t, a, r), p.y))
 		rows.append(row)
-	_add_mesh("Mountains", _grid(rows), mat, true)
+	_add_surface("Mountains", _grid(rows), mat)
 
 
 func _mountain_height(ridges: FastNoiseLite, t: float, a: float, r: float) -> float:
@@ -319,7 +451,7 @@ func _build_chain(mat: Material) -> void:
 			if (sm[0] as Vector2).length() < (best[0] as Vector2).length():
 				best = sm
 		var c: Vector2 = best[0]
-		plateau = Vector3(c.x, _chain_height(crags, summits, c) - 12.0, c.y)
+		plateau = Vector3(c.x, _chain_height(crags, summits, c, _rn) - 12.0, c.y)
 	var pa := mountain_azimuth + peak_offset * mountain_span * 0.5
 	var r_near := chain_rows[0].x - 900.0
 	var r_far := chain_rows[chain_rows.size() - 1].x + 1300.0
@@ -327,23 +459,24 @@ func _build_chain(mat: Material) -> void:
 	var half := atan2(chain_width * 0.5 + 2000.0, r_near)
 	_chain_half = half
 	_chain_r = Vector2(r_near, r_far)
-	# Fine enough to walk on (about 10 m by 15 m near the tower).
-	var segs := 640
-	var radial := 260
-	var rows: Array[PackedVector3Array] = []
-	for ai in segs + 1:
+	# Fine enough to walk on near the field and the tower (about 7 m apart
+	# there), coarser out toward the back rows.
+	var segs := 900
+	var radii := _radii(r_near, r_far, 7.0, 1.02, chain_rows[0].x + 700.0)
+	var make := func(ai: int, ctx: Array) -> PackedVector3Array:
 		var a := pa + (float(ai) / segs * 2.0 - 1.0) * half
 		var dir := Vector2(-sin(a), -cos(a))
 		var row := PackedVector3Array()
-		for ri in radial + 1:
-			var r := lerpf(r_near, r_far, float(ri) / radial)
+		for r in radii:
 			var p := dir * r
-			row.append(Vector3(p.x, _chain_height(crags, summits, p), p.y))
-		rows.append(row)
-	_add_mesh("MountainChain", _grid(rows), mat, true)
+			row.append(Vector3(p.x, _chain_height(ctx[0], summits, p, ctx[1]), p.y))
+		return row
+	var ctx_fn := func() -> Array: return [crags.duplicate(), _relief_noises()]
+	var rows := _rows(segs + 1, make, ctx_fn)
+	_add_surface("MountainChain", _grid(rows), mat)
 
 
-func _chain_height(crags: FastNoiseLite, summits: Array, p: Vector2) -> float:
+func _chain_height(crags: FastNoiseLite, summits: Array, p: Vector2, rn: Array) -> float:
 	var n := crags.get_noise_2d(p.x, p.y) * 0.5 + 0.5
 	var h := -80.0 # sunk below the hills where no mountain stands
 	for sm in summits:
@@ -355,6 +488,7 @@ func _chain_height(crags: FastNoiseLite, summits: Array, p: Vector2) -> float:
 		var m: float = sm[1] * cone * (0.5 + 0.8 * n) - 80.0 * (1.0 - cone)
 		# Neighbouring mountains join in saddles a little above either slope.
 		h = maxf(h, m) + 0.08 * maxf(0.0, minf(h, m) + 40.0) * cone
+	h += _relief(rn, p.x, p.y) * chain_relief # knolls and bumps as in the field
 	if plateau != Vector3.INF: # the level top for the tower
 		var k := smoothstep(plateau_radius * 2.0, plateau_radius, p.distance_to(Vector2(plateau.x, plateau.z)))
 		h = lerpf(h, plateau.y, k)
@@ -370,11 +504,11 @@ func ground_height(x: float, z: float) -> float:
 	for li in _noises.size():
 		var L: Dictionary = layers[li]
 		if r >= L.r0 and r <= L.r1:
-			h = maxf(h, _height(L, _noises[li], a, r))
+			h = maxf(h, _height(L, _noises[li], a, r, _rn))
 	if _crags and r >= _chain_r.x and r <= _chain_r.y:
 		var pa := mountain_azimuth + peak_offset * mountain_span * 0.5
 		if absf(angle_difference(atan2(-x, -z), pa)) <= _chain_half:
-			h = maxf(h, _chain_height(_crags, _summits, Vector2(x, z)))
+			h = maxf(h, _chain_height(_crags, _summits, Vector2(x, z), _rn))
 	return h
 
 

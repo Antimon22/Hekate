@@ -1388,6 +1388,8 @@ func _run_walk(dir: String) -> void:
 	var walks: Array = [ # name, start (x, z), direction (x, z), seconds
 		["field_edge", Vector2(0.0, half - 60.0), Vector2(0.0, 1.0), 9.0],
 		["field_edge_diag", Vector2(half - 40.0, half - 40.0), Vector2(1.0, 1.0).normalized(), 9.0],
+		["hills", Vector2(-200.0, half + 150.0), Vector2(0.0, 1.0), 6.0],
+		["hills_back", Vector2(300.0, half + 260.0), Vector2(0.0, -1.0), 2.0],
 	]
 	if horizon.plateau != Vector3.INF:
 		var c := Vector2(horizon.plateau.x, horizon.plateau.z)
@@ -1428,6 +1430,32 @@ func _run_walk(dir: String) -> void:
 		rig.set_view(1, yaw + 0.6, -0.55)
 		await _frames(30)
 		_shot(dir, "75_walk_%s_feet" % w[0])
+	# Eye-level views out on the hills and the mountain (a free camera).
+	var cam := Camera3D.new()
+	cam.fov = 70.0
+	cam.far = 8000.0
+	world.add_child(cam)
+	var m := FX.moon_dir()
+	var moon := Vector2(m.x, m.z).normalized()
+	var views: Array = [ # name, eye (x, z), look toward (x, z)
+		["hill_out", Vector2(-150.0, half + 120.0), Vector2(-150.0, half + 900.0)],
+		["hill_in", Vector2(150.0, half + 220.0), Vector2(0.0, 0.0)],
+		["hill_moon", Vector2(half + 160.0, 300.0), Vector2(half + 160.0, 300.0) + moon * 600.0],
+	]
+	if horizon.plateau != Vector3.INF:
+		var c := Vector2(horizon.plateau.x, horizon.plateau.z)
+		var out := -c.normalized()
+		views.append(["chain_slope", c + out * 420.0 + Vector2(-out.y, out.x) * 150.0, c])
+		views.append(["chain_foot", c + out * 650.0, c + Vector2(-out.y, out.x) * 400.0])
+	for v in views:
+		var e: Vector2 = v[1]
+		var t: Vector2 = v[2]
+		var eye := Vector3(e.x, world.crow_ground(e.x, e.y) + 1.7, e.y)
+		cam.global_position = eye
+		cam.look_at(Vector3(t.x, eye.y - 4.0, t.y))
+		cam.make_current()
+		await _frames(50)
+		_shot(dir, "76_view_%s" % v[0])
 	get_tree().quit()
 
 
