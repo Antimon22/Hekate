@@ -18,6 +18,7 @@ extends Node
 ##   --trees=<dir>   look at the island trees in the east from the start and up close, in wind and a meteor blast
 ##   --signposts=<dir> walk up to the first signposts at the footpath and screenshot them
 ##   --haze=<dir>    the far hills and mountains against the field: from the grass round the compass, from the tower and flying
+##   --walk=<dir>    walk out of the field onto the hills and round the tower on the mountain; the ground must hold
 ##   --tower=<dir>   the stone tower on the mountain: from the start, from its top over the field; a bird lands on it
 ## Without these args this node does nothing.
 
@@ -32,7 +33,7 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=", true, 1)
 		_args[kv[0]] = kv[1] if kv.size() > 1 else ""
-	if _args.has("shots") or _args.has("listen") or _args.has("meteor") or _args.has("stars") or _args.has("beetles") or _args.has("hands") or _args.has("lake") or _args.has("crows") or _args.has("mountains") or _args.has("fireflies") or _args.has("willow") or _args.has("trees") or _args.has("signposts") or _args.has("tower") or _args.has("haze"):
+	if _args.has("shots") or _args.has("listen") or _args.has("meteor") or _args.has("stars") or _args.has("beetles") or _args.has("hands") or _args.has("lake") or _args.has("crows") or _args.has("mountains") or _args.has("fireflies") or _args.has("willow") or _args.has("trees") or _args.has("signposts") or _args.has("tower") or _args.has("haze") or _args.has("walk"):
 		# Automated runs must not disturb whoever is at the desk: no focus
 		# stealing, window parked off-screen (start with --position too, so
 		# it never flashes up), and screenshots stay silent.
@@ -41,7 +42,7 @@ func _ready() -> void:
 		w.size = Vector2i(1920, 1080)
 		w.unfocusable = true
 		w.position = Vector2i(30000, 30000)
-		if _args.has("shots") or _args.has("lake") or _args.has("mountains") or _args.has("willow") or _args.has("trees") or _args.has("signposts") or _args.has("tower") or _args.has("haze"):
+		if _args.has("shots") or _args.has("lake") or _args.has("mountains") or _args.has("willow") or _args.has("trees") or _args.has("signposts") or _args.has("tower") or _args.has("haze") or _args.has("walk"):
 			AudioServer.set_bus_mute(0, true)
 	if _args.has("shots"):
 		_run_shots.call_deferred(_args["shots"])
@@ -73,6 +74,8 @@ func _ready() -> void:
 		_run_mountains.call_deferred(_args["mountains"])
 	elif _args.has("transform"):
 		_run_transform.call_deferred(_args["transform"])
+	elif _args.has("walk"):
+		_run_walk.call_deferred(_args["walk"])
 	elif _args.has("haze"):
 		_run_haze.call_deferred(_args["haze"])
 	elif _args.has("tower"):
@@ -1367,6 +1370,64 @@ func _run_tower(dir: String) -> void:
 	bird.set("_pitch", -0.15)
 	await _frames(20)
 	_shot(dir, "60_tower_e_bird_on_top")
+	get_tree().quit()
+
+
+## --walk=<dir>: walking out of the field onto the hills, and on the mountain
+## round the tower (down its slope and up again): the ground must hold the
+## player; screenshots of the view and of the ground at the feet.
+func _run_walk(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	await _frames(150)
+	var world := get_tree().current_scene
+	var rig := _rig()
+	var p: Player = FX.player
+	var horizon: Horizon = world.get("_horizon")
+	var half: float = world.terrain.size_m * 0.5
+	var walks: Array = [ # name, start (x, z), direction (x, z), seconds
+		["field_edge", Vector2(0.0, half - 60.0), Vector2(0.0, 1.0), 9.0],
+		["field_edge_diag", Vector2(half - 40.0, half - 40.0), Vector2(1.0, 1.0).normalized(), 9.0],
+	]
+	if horizon.plateau != Vector3.INF:
+		var c := Vector2(horizon.plateau.x, horizon.plateau.z)
+		var out := -c.normalized() # toward the field
+		walks.append(["tower_down", c + out * 125.0, out, 8.0])
+		var side := Vector2(-out.y, out.x)
+		walks.append(["tower_side", c + side * 125.0, side, 8.0])
+		walks.append(["tower_up", c + out * 260.0, -out, 8.0])
+	for w in walks:
+		var at: Vector2 = w[1]
+		var d: Vector2 = w[2]
+		var g: float = world.crow_ground(at.x, at.y)
+		p.global_position = Vector3(at.x, g + 1.5, at.y)
+		p.velocity = Vector3.ZERO
+		p.reset_physics_interpolation()
+		var yaw := atan2(-d.x, -d.y)
+		rig.set_view(1, yaw, 0.0)
+		p.body.rotation.y = yaw
+		await _physics_frames(40)
+		var y0 := p.global_position.y
+		print("[walk] %s start %s ground %.1f -> stands at y %.1f (on floor %s)" % [w[0], at, g, y0, p.is_on_floor()])
+		Input.action_press("move_forward")
+		var t0 := Time.get_ticks_msec()
+		var low := INF
+		while Time.get_ticks_msec() - t0 < float(w[3]) * 1000.0:
+			await get_tree().physics_frame
+			var q := p.global_position
+			low = minf(low, q.y - world.crow_ground(q.x, q.z))
+		Input.action_release("move_forward")
+		await _physics_frames(20)
+		var q := p.global_position
+		var gq: float = world.crow_ground(q.x, q.z)
+		print("[walk] %s end %s, %.0f m walked, %.1f above ground (lowest %.1f), on floor %s" % [w[0], q,
+			Vector2(q.x - at.x, q.z - at.y).length(), q.y - gq, low, p.is_on_floor()])
+		rig.set_view(1, yaw, -0.05)
+		await _frames(40)
+		_shot(dir, "75_walk_%s" % w[0])
+		rig.set_view(1, yaw + 0.6, -0.55)
+		await _frames(30)
+		_shot(dir, "75_walk_%s_feet" % w[0])
 	get_tree().quit()
 
 

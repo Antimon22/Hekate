@@ -57,9 +57,11 @@ var _chain_r := Vector2.ZERO
 var _mats: Array[ShaderMaterial] = [] ## for set_haze
 var _haze: Array[float] = []
 var _vol: Array[float] = [] ## volumetric part of the haze (field fog copy), per material
+var _ground: StaticBody3D ## collision of the hills, the chain and the mountains
 
 
 func _ready() -> void:
+	var t0 := Time.get_ticks_msec()
 	var terrain := get_parent().get_node_or_null("Terrain") as Terrain
 	if terrain:
 		var shift := terrain.size_m * 0.5 - designed_half
@@ -104,6 +106,7 @@ func _ready() -> void:
 		_build_mountains(mtn_mat)
 		if not chain_rows.is_empty():
 			_build_chain(mtn_mat)
+	print("Horizon built in %d ms" % (Time.get_ticks_msec() - t0))
 
 
 func _height(L: Dictionary, noise: FastNoiseLite, a: float, r: float) -> float:
@@ -119,8 +122,6 @@ func _height(L: Dictionary, noise: FastNoiseLite, a: float, r: float) -> float:
 
 func _build_hills(L: Dictionary, noise: FastNoiseLite, mat: Material, li: int) -> void:
 	var radial := 28
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rows: Array[PackedVector3Array] = []
 	for ai in angular_segments + 1:
 		var a := TAU * ai / angular_segments
@@ -131,14 +132,7 @@ func _build_hills(L: Dictionary, noise: FastNoiseLite, mat: Material, li: int) -
 			var r: float = lerpf(L.r0, L.r1, u)
 			row.append(Vector3(cos(a) * r, _height(L, noise, a, r), sin(a) * r))
 		rows.append(row)
-	for ai in angular_segments:
-		var r0 := rows[ai]
-		var r1 := rows[ai + 1]
-		for ri in radial:
-			st.add_vertex(r0[ri]); st.add_vertex(r1[ri]); st.add_vertex(r1[ri + 1])
-			st.add_vertex(r0[ri]); st.add_vertex(r1[ri + 1]); st.add_vertex(r0[ri + 1])
-	st.generate_normals()
-	_add_mesh("Hills%d" % li, st.commit(), mat)
+	_add_mesh("Hills%d" % li, _grid(rows), mat, true)
 
 
 ## Woods and hedgerows: a band of tree cards on the near slope of the ring,
@@ -182,7 +176,36 @@ func _build_trees(L: Dictionary, noise: FastNoiseLite, mat: Material, li: int) -
 	_add_mesh("TreeLine%d" % li, st.commit(), mat)
 
 
-func _add_mesh(n: String, mesh: Mesh, mat: Material) -> void:
+## Rows of points (one row per angle, each outward along it) as one indexed
+## mesh with smooth normals.
+func _grid(rows: Array[PackedVector3Array]) -> ArrayMesh:
+	var w := rows[0].size()
+	var verts := PackedVector3Array()
+	for row in rows:
+		verts.append_array(row)
+	var idx := PackedInt32Array()
+	idx.resize((rows.size() - 1) * (w - 1) * 6)
+	var k := 0
+	for ai in rows.size() - 1:
+		var a := ai * w
+		var b := a + w
+		for ri in w - 1:
+			idx[k] = a + ri; idx[k + 1] = b + ri; idx[k + 2] = b + ri + 1
+			idx[k + 3] = a + ri; idx[k + 4] = b + ri + 1; idx[k + 5] = a + ri + 1
+			k += 6
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var raw := ArrayMesh.new()
+	raw.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var st := SurfaceTool.new()
+	st.create_from(raw, 0)
+	st.generate_normals()
+	return st.commit()
+
+
+func _add_mesh(n: String, mesh: Mesh, mat: Material, solid := false) -> void:
 	var mi := MeshInstance3D.new()
 	mi.name = n
 	mi.mesh = mesh
@@ -190,6 +213,21 @@ func _add_mesh(n: String, mesh: Mesh, mat: Material) -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.extra_cull_margin = 50.0
 	add_child(mi)
+	if not solid: # the tree lines are only cards; hills and mountains you can walk on
+		return
+	if _ground == null:
+		_ground = StaticBody3D.new()
+		_ground.name = "Ground"
+		_ground.collision_layer = 1
+		_ground.collision_mask = 0
+		add_child(_ground)
+	var shape := ConcavePolygonShape3D.new()
+	shape.backface_collision = true
+	shape.set_faces(mesh.get_faces())
+	var col := CollisionShape3D.new()
+	col.name = n
+	col.shape = shape
+	_ground.add_child(col)
 
 
 # --- Mountain range -------------------------------------------------------------
@@ -208,8 +246,6 @@ func _build_mountains(mat: Material) -> void:
 	var segs := 360
 	var radial := 96
 	var half_span := mountain_span * 0.5
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rows: Array[PackedVector3Array] = []
 	for ai in segs + 1:
 		var t := float(ai) / segs * 2.0 - 1.0 # -1 .. 1 across the range
@@ -221,14 +257,7 @@ func _build_mountains(mat: Material) -> void:
 			var p := dir * r
 			row.append(Vector3(p.x, _mountain_height(ridges, t, a, r), p.y))
 		rows.append(row)
-	for ai in segs:
-		var r0 := rows[ai]
-		var r1 := rows[ai + 1]
-		for ri in radial:
-			st.add_vertex(r0[ri]); st.add_vertex(r1[ri]); st.add_vertex(r1[ri + 1])
-			st.add_vertex(r0[ri]); st.add_vertex(r1[ri + 1]); st.add_vertex(r0[ri + 1])
-	st.generate_normals()
-	_add_mesh("Mountains", st.commit(), mat)
+	_add_mesh("Mountains", _grid(rows), mat, true)
 
 
 func _mountain_height(ridges: FastNoiseLite, t: float, a: float, r: float) -> float:
@@ -298,10 +327,9 @@ func _build_chain(mat: Material) -> void:
 	var half := atan2(chain_width * 0.5 + 2000.0, r_near)
 	_chain_half = half
 	_chain_r = Vector2(r_near, r_far)
-	var segs := 400
-	var radial := 110
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Fine enough to walk on (about 10 m by 15 m near the tower).
+	var segs := 640
+	var radial := 260
 	var rows: Array[PackedVector3Array] = []
 	for ai in segs + 1:
 		var a := pa + (float(ai) / segs * 2.0 - 1.0) * half
@@ -312,14 +340,7 @@ func _build_chain(mat: Material) -> void:
 			var p := dir * r
 			row.append(Vector3(p.x, _chain_height(crags, summits, p), p.y))
 		rows.append(row)
-	for ai in segs:
-		var r0 := rows[ai]
-		var r1 := rows[ai + 1]
-		for ri in radial:
-			st.add_vertex(r0[ri]); st.add_vertex(r1[ri]); st.add_vertex(r1[ri + 1])
-			st.add_vertex(r0[ri]); st.add_vertex(r1[ri + 1]); st.add_vertex(r0[ri + 1])
-	st.generate_normals()
-	_add_mesh("MountainChain", st.commit(), mat)
+	_add_mesh("MountainChain", _grid(rows), mat, true)
 
 
 func _chain_height(crags: FastNoiseLite, summits: Array, p: Vector2) -> float:

@@ -167,6 +167,9 @@ func _process(_delta: float) -> void:
 	# Safety: whoever gets below the lobby's floor somehow comes back to its start.
 	if _lobby and _lobby.holds(player.global_position) and _lobby.to_local(player.global_position).y < -3.0:
 		_put_player(_lobby.start_global(), _tower.global_rotation.y)
+	# Walked off the far edge of the hills (or fell through): back to the start.
+	if player.global_position.y < -200.0:
+		_put_player(_start, _start_yaw())
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
 		return
