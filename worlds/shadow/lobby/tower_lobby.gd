@@ -22,7 +22,7 @@ const ORB_BACK := preload("res://worlds/shadow/lobby/lobby_orb_back.gdshader")
 const ORB_FRONT := preload("res://worlds/shadow/lobby/lobby_orb_front.gdshader")
 const ORB_FLAME := preload("res://worlds/shadow/lobby/lobby_orb_flame.gdshader")
 ## Fresh start: between the hole and the wall, looking across the hole.
-const START := Vector3(0.0, 0.05, 14.5)
+const START := Vector3(0.0, 0.05, 11.8) # in front of where the ramp comes up behind you
 
 var tower: StoneTower
 var _door: HouseDoor ## the locked door to City of Life

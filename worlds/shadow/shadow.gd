@@ -37,7 +37,23 @@ var _horizon: Horizon
 ## the lobby (lobby/tower_lobby.gd): travelling to "lobby" brings you up;
 ## you can fly there too (crow form, key 1). From its top you see the field.
 var _tower: StoneTower
-const TOWER_SINK := 14.0 ## its foot this far down into the summit's level top
+var _tunnel: TowerTunnel
+const TOWER_SINK := 1.5 ## its plinth this far down into the summit's level top
+## The tower stands on a plinth taller than itself: storeys with arches like
+## its own, each bigger than the one above and a terrace wider, down to
+## almost the whole level top; dark stone outside, the lobby on top as it is.
+const TOWER_PLINTH_STOREYS := 16
+const TOWER_PLINTH_GROWTH := 1.15
+const TOWER_PLINTH_UPPER_RADIUS := 60.0 ## the plinth's storeys widen out to this
+const TOWER_PLINTH_CURVE := 90.0 ## slowly at the top, ever faster below (m of depth per e-fold)
+const TOWER_PLINTH_RADIUS := 104.0 ## but the lowest reaches out here, a castle wall round its top
+const TOWER_TWIN_ANGLE := 90.0 ## the second tower beside the main one, seen from the field
+const TOWER_OUTER_TINT := 0.35
+const TOWER_TWIN_DIST := 80.0 ## clear of the plinth's storeys, so its stair runs free
+## A way up: a gate at the mountain's foot facing the field, a tunnel up into
+## the hall in the plinth, a stair up the second tower, over the top bridge,
+## a ramp up inside the main tower to the lobby (--way= tests it).
+const TOWER_WAY := true
 var _lobby: Node3D ## the lobby on top of it (tower_lobby.gd)
 var _start: Vector3 ## the spawn on the hill in the field
 
@@ -52,7 +68,7 @@ func _ready() -> void:
 	horizon.name = "Horizon"
 	# Mountain range behind-left of the first view (the camera faces -Z at yaw 0).
 	horizon.mountain_azimuth = _start_yaw() + deg_to_rad(mountain_bearing_deg)
-	horizon.plateau_radius = 90.0 # room for the tower and its second tower
+	horizon.plateau_radius = 110.0 # room for the tower's plinth
 	add_child(horizon)
 	_horizon = horizon
 	_place_tower()
@@ -172,8 +188,10 @@ func _process(_delta: float) -> void:
 		_fog = Vector3(_env.fog_density, _env.fog_height_density, _env.volumetric_fog_density)
 		_horizon.match_fog(_fog.x, _fog.z if _env.volumetric_fog_enabled else 0.0, _env.volumetric_fog_length)
 		_haze_k = 1.0
-	# Safety: whoever gets below the lobby's floor somehow comes back to its start.
-	if _lobby and _lobby.holds(player.global_position) and _lobby.to_local(player.global_position).y < -3.0:
+	# Safety: whoever gets below the lobby's floor somehow comes back to its
+	# start (not on the way up, which runs inside the wall round the hole).
+	if _lobby and _lobby.holds(player.global_position) and _lobby.to_local(player.global_position).y < -3.0 \
+			and not (_tower.way and Vector2(_lobby.to_local(player.global_position).x, _lobby.to_local(player.global_position).z).length() > StoneTower.WAY_RAMP.x - 0.6):
 		_put_player(_lobby.start_global(), _tower.global_rotation.y)
 	# Walked off the far edge of the hills (or fell through): back to the start.
 	if player.global_position.y < -200.0:
@@ -250,7 +268,13 @@ func crow_flock_ready(flock: CrowFlock) -> void:
 func crow_ground(x: float, z: float) -> float:
 	var half := terrain.size_m * 0.5
 	if absf(x) > half or absf(z) > half: # out over the hills and the mountains
-		return _horizon.ground_height(x, z)
+		var g := _horizon.ground_height(x, z)
+		if _tower: # and the tower's plinth
+			var l := _tower.to_local(Vector3(x, 0.0, z))
+			var r := Vector2(l.x, l.z).length()
+			if r < _tower.plinth_radius:
+				g = maxf(g, _tower.position.y + _tower.plinth_y(r))
+		return g
 	var y := terrain.get_height(x, z)
 	return maxf(y, terrain.water_level) if terrain.lake_enabled else y
 
@@ -440,9 +464,24 @@ func _place_tower() -> void:
 	_tower.name = "Tower"
 	_tower.fade_distance = 250.0
 	var foot := StoneTower.BASEMENTS * StoneTower.STOREY + StoneTower.SLAB # floor to foot
-	_tower.position = _horizon.plateau + Vector3.UP * (foot - TOWER_SINK)
+	_tower.plinth_storeys = TOWER_PLINTH_STOREYS
+	_tower.plinth_growth = TOWER_PLINTH_GROWTH
+	_tower.plinth_upper_radius = TOWER_PLINTH_UPPER_RADIUS
+	_tower.plinth_curve = TOWER_PLINTH_CURVE
+	_tower.plinth_radius = TOWER_PLINTH_RADIUS
+	_tower.twin_angle = TOWER_TWIN_ANGLE
+	_tower.outer_tint = TOWER_OUTER_TINT
+	_tower.twin_dist = TOWER_TWIN_DIST
+	_tower.way = TOWER_WAY
+	_tower.position = _horizon.plateau + Vector3.UP * (foot + _tower.plinth_depth() - TOWER_SINK)
 	_tower.rotation.y = atan2(_tower.position.x, _tower.position.z) # its -Z toward the middle of the field
 	add_child(_tower)
+	if TOWER_WAY: # the gate at the mountain's foot, the tunnel up into the tower
+		_tunnel = TowerTunnel.new()
+		_tunnel.name = "Tunnel"
+		_tunnel.tower = _tower
+		_tunnel.horizon = _horizon
+		_tower.add_child(_tunnel)
 	_lobby = preload("res://worlds/shadow/lobby/tower_lobby.gd").new()
 	_lobby.name = "Lobby"
 	_tower.add_child(_lobby)
@@ -501,3 +540,13 @@ func _home_key() -> void:
 	var key := HomeKey.new()
 	key.name = "HomeKey"
 	add_child(key)
+
+
+## The way from in front of the gate up to the lobby, as points to walk
+## along (world); empty without it.
+func way_points() -> PackedVector3Array:
+	if _tunnel == null:
+		return PackedVector3Array()
+	var pts := _tunnel.way_points()
+	pts.append_array(_tower.way_points())
+	return pts

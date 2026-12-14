@@ -20,6 +20,7 @@ extends Node
 ##   --haze=<dir>    the far hills and mountains against the field: from the grass round the compass, from the tower and flying
 ##   --walk=<dir>    walk out of the field onto the hills and round the tower on the mountain; the ground must hold
 ##   --tower=<dir>   the stone tower on the mountain: from the start, from its top over the field; a bird lands on it
+##   --way=<dir>     walk the way up: from the gate at the mountain's foot through the tunnel, the hall, the second tower's stair, the bridge and the ramp to the lobby; every step must hold (headless: add --fixed-fps 60; with a window it takes pictures)
 ## Without these args this node does nothing.
 
 var _args := {}
@@ -33,7 +34,7 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=", true, 1)
 		_args[kv[0]] = kv[1] if kv.size() > 1 else ""
-	if _args.has("shots") or _args.has("listen") or _args.has("meteor") or _args.has("stars") or _args.has("beetles") or _args.has("hands") or _args.has("lake") or _args.has("crows") or _args.has("mountains") or _args.has("fireflies") or _args.has("willow") or _args.has("trees") or _args.has("signposts") or _args.has("tower") or _args.has("haze") or _args.has("walk"):
+	if _args.has("shots") or _args.has("listen") or _args.has("meteor") or _args.has("stars") or _args.has("beetles") or _args.has("hands") or _args.has("lake") or _args.has("crows") or _args.has("mountains") or _args.has("fireflies") or _args.has("willow") or _args.has("trees") or _args.has("signposts") or _args.has("tower") or _args.has("haze") or _args.has("walk") or _args.has("way"):
 		# Automated runs must not disturb whoever is at the desk: no focus
 		# stealing, window parked off-screen (start with --position too, so
 		# it never flashes up), and screenshots stay silent.
@@ -42,7 +43,7 @@ func _ready() -> void:
 		w.size = Vector2i(1920, 1080)
 		w.unfocusable = true
 		w.position = Vector2i(30000, 30000)
-		if _args.has("shots") or _args.has("lake") or _args.has("mountains") or _args.has("willow") or _args.has("trees") or _args.has("signposts") or _args.has("tower") or _args.has("haze") or _args.has("walk"):
+		if _args.has("shots") or _args.has("lake") or _args.has("mountains") or _args.has("willow") or _args.has("trees") or _args.has("signposts") or _args.has("tower") or _args.has("haze") or _args.has("walk") or _args.has("way"):
 			AudioServer.set_bus_mute(0, true)
 	if _args.has("shots"):
 		_run_shots.call_deferred(_args["shots"])
@@ -80,6 +81,8 @@ func _ready() -> void:
 		_run_haze.call_deferred(_args["haze"])
 	elif _args.has("tower"):
 		_run_tower.call_deferred(_args["tower"])
+	elif _args.has("way"):
+		_run_way.call_deferred(_args["way"])
 	elif _args.has("birdland"):
 		_run_birdland.call_deferred(_args["birdland"])
 	elif _args.has("bird"):
@@ -1347,6 +1350,12 @@ func _run_tower(dir: String) -> void:
 	cam.look_at(tp + Vector3.DOWN * 80.0)
 	await _frames(40)
 	_shot(dir, "60_tower_d_mountain")
+	if tower.plinth_storeys > 0: # the plinth's storeys, close by from the side
+		var depth := tower.plinth_depth()
+		cam.global_position = tp + out * 150.0 + Vector3(0.0, -126.0 - depth * 0.45, 0.0) + tower.global_basis.x * 70.0
+		cam.look_at(tp + Vector3.DOWN * (126.0 + depth * 0.55))
+		await _frames(40)
+		_shot(dir, "60_tower_f_plinth")
 	cam.queue_free()
 	# A bird over the floor, braking and sinking: it lands.
 	var bird: BirdCam = world.get_node("BirdCam")
@@ -1493,3 +1502,229 @@ func _run_haze(dir: String) -> void:
 		await _frames(60)
 		_shot(dir, v[0])
 	get_tree().quit()
+
+
+## --way=<dir>: walks the way up from in front of the gate at the mountain's
+## foot to the lobby, sprinting, steering along the world's way_points(): it
+## must never get stuck (6 s without reaching the next point) nor drop more
+## than 3 m below the way. With a window it takes a picture every so often.
+func _run_way(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	await _frames(60)
+	var world := get_tree().current_scene
+	var pts: PackedVector3Array = world.way_points() if world.has_method("way_points") else PackedVector3Array()
+	if pts.size() < 2:
+		print("[way] FAIL: no way")
+		get_tree().quit(1)
+		return
+	var total := 0.0
+	for i in range(1, pts.size()):
+		total += pts[i].distance_to(pts[i - 1])
+	print("[way] %d points, %.0f m, %.0f m up" % [pts.size(), total, pts[pts.size() - 1].y - pts[0].y])
+	var shots := DisplayServer.get_name() != "headless"
+	if shots: # walked headless already: here pictures of it, place by place
+		await _way_shots(dir, pts, world)
+		get_tree().quit()
+		return
+	var rig := _rig()
+	var p: Player = FX.player
+	p.global_position = pts[0] + Vector3.UP * 1.0
+	p.velocity = Vector3.ZERO
+	p.reset_physics_interpolation()
+	await _physics_frames(30)
+	var idx := 0
+	var since := 0 # physics frames since the last point reached
+	var frames := 0
+	var walked := 0.0
+	var next_shot := 0.0
+	var next_report := 0.0
+	var worst := 0.0 # lowest below the way
+	var last := p.global_position
+	var ok := true
+	Input.action_press("move_forward")
+	Input.action_press("sprint")
+	while idx < pts.size() - 1:
+		var q := p.global_position
+		var flat := func(v: Vector3) -> Vector2: return Vector2(v.x, v.z)
+		# how far along: the nearest of the next points
+		var best := idx
+		for j in range(idx, mini(idx + 40, pts.size())):
+			if q.distance_squared_to(pts[j]) < q.distance_squared_to(pts[best]):
+				best = j
+		if best > idx:
+			idx = best
+			since = 0
+		if idx >= pts.size() - 1 or q.distance_to(pts[pts.size() - 1]) < 1.0:
+			break
+		# the point ahead to steer for, ~2.5 m on
+		var k := idx + 1
+		while k < pts.size() - 1 and flat.call(q).distance_to(flat.call(pts[k])) < 2.5:
+			k += 1
+		var d: Vector2 = flat.call(pts[k]) - flat.call(q)
+		var yaw := atan2(-d.x, -d.y)
+		rig.set_view(1, yaw, -0.08)
+		p.body.rotation.y = yaw
+		await get_tree().physics_frame
+		frames += 1
+		since += 1
+		q = p.global_position
+		if absf(q.y - last.y) > 3.0:
+			print("[way] FAIL: jumped from %s to %s at point %d" % [last, q, idx])
+			_way_overlap(p, last)
+			ok = false
+			break
+		walked += Vector2(q.x - last.x, q.z - last.z).length()
+		last = q
+		var way_y := lerpf(pts[idx].y, pts[mini(idx + 1, pts.size() - 1)].y, 0.5)
+		worst = minf(worst, q.y - way_y)
+		if q.y < way_y - 3.0:
+			print("[way] FAIL: fell at point %d/%d %s (way at %.1f, here %.1f)" % [idx, pts.size(), q, way_y, q.y])
+			_way_probe(p, pts[k])
+			ok = false
+			break
+		if since >= 120 and since % 60 == 0:
+			print("[way]   slow: at %s, point %d %s, next %s, steering for %d %s, velocity %s" % [q, idx, pts[idx], pts[idx + 1], k, pts[k], p.velocity])
+		if since > 360:
+			print("[way] FAIL: stuck at point %d/%d %s, heading for %s" % [idx, pts.size(), q, pts[k]])
+			_way_probe(p, pts[k])
+			ok = false
+			break
+		if walked >= next_report:
+			print("[way] %4.0f m  point %d/%d  at %s  %.1f above the way" % [walked, idx, pts.size(), q, q.y - way_y])
+			next_report += 100.0 if walked < 3150.0 else 5.0
+		if shots and walked >= next_shot:
+			_shot(dir, "80_way_%04d" % int(walked))
+			next_shot += 120.0
+	Input.action_release("move_forward")
+	Input.action_release("sprint")
+	await _physics_frames(30)
+	var end := p.global_position
+	var lobby: Vector3 = world.get("_lobby").start_global() if world.get("_lobby") else end
+	print("[way] %s: %.0f m walked in %.0f s, lowest %.1f below the way, ends %s, %.1f m from the lobby start, on floor %s" % [
+		"PASSED" if ok else "FAILED", walked, frames / 60.0, -worst, end, end.distance_to(lobby), p.is_on_floor()])
+	if shots:
+		rig.set_view(1, p.body.rotation.y + PI, -0.1)
+		await _frames(40)
+		_shot(dir, "81_way_lobby_back")
+	get_tree().quit(0 if ok else 1)
+
+
+## What is round the player: what it stands on, what is ahead toward `to`.
+func _way_probe(p: Node3D, to: Vector3) -> void:
+	var space := p.get_world_3d().direct_space_state
+	var q := p.global_position
+	var flat := Vector3(to.x - q.x, 0.0, to.z - q.z).normalized()
+	var w := get_tree().current_scene
+	if w.has_method("crow_ground"):
+		print("[way]   the world says the ground is at %.2f here" % w.crow_ground(q.x, q.z))
+	for ray in [["down", q + Vector3.UP * 0.5, q + Vector3.DOWN * 6.0],
+			["ahead knee", q + Vector3.UP * 0.4, q + Vector3.UP * 0.4 + flat * 3.0],
+			["ahead chest", q + Vector3.UP * 1.3, q + Vector3.UP * 1.3 + flat * 3.0],
+			["ahead foot", q + Vector3.UP * 0.1, q + Vector3.UP * 0.1 + flat * 3.0],
+			["up", q + Vector3.UP * 1.0, q + Vector3.UP * 8.0]]:
+		var params := PhysicsRayQueryParameters3D.create(ray[1], ray[2])
+		params.exclude = [p.get_rid()]
+		var hit := space.intersect_ray(params)
+		if hit.is_empty():
+			print("[way]   %s: nothing" % ray[0])
+		else:
+			var col: Node = hit.collider
+			var cs: Node = col.shape_owner_get_owner(col.shape_find_owner(hit.shape)) if col is CollisionObject3D else null
+			print("[way]   %s: %s / %s (%s at %s) at %s, normal %s" % [ray[0], col.get_path(), cs.name if cs else "?", (cs as CollisionShape3D).shape.get_class() if cs is CollisionShape3D else "?", (cs as Node3D).position if cs is Node3D else Vector3.ZERO, hit.position, hit.normal])
+			if ray[0] == "down" and col is Node3D:
+				print("[way]   (that is at %s in its own space)" % (col as Node3D).to_local(hit.position))
+
+
+## Which shapes a player standing at `at` would be inside.
+func _way_overlap(p: CollisionObject3D, at: Vector3) -> void:
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.3
+	cap.height = 1.8
+	var params := PhysicsShapeQueryParameters3D.new()
+	params.shape = cap
+	params.transform = Transform3D(Basis.IDENTITY, at + Vector3.UP * 0.92)
+	params.exclude = [p.get_rid()]
+	for hit in p.get_world_3d().direct_space_state.intersect_shape(params, 16):
+		var col: Node = hit.collider
+		var cs: Node = col.shape_owner_get_owner(col.shape_find_owner(hit.shape)) if col is CollisionObject3D else null
+		var sh: Shape3D = (cs as CollisionShape3D).shape if cs is CollisionShape3D else null
+		print("[way]   inside %s / %s: %s %s at %s" % [col.get_path(), cs.name if cs else "?", sh.get_class() if sh else "?",
+			(sh as BoxShape3D).size if sh is BoxShape3D else "", (col as Node3D).to_local((cs as Node3D).global_position) if cs is Node3D else Vector3.ZERO])
+
+
+## Pictures along the way (with a window): the gate from outside, the
+## tunnel, the hall, the second tower's stair and roof, the bridge, the
+## ramp, coming out in the lobby and the start with the way up behind it.
+func _way_shots(dir: String, pts: PackedVector3Array, world: Node) -> void:
+	var rig := _rig()
+	var p: Player = FX.player
+	var tower: StoneTower = world.get("_tower")
+	var n_tunnel: int = world.get("_tunnel").way_points().size()
+	var n := pts.size()
+	var tl := func(i: int) -> Vector3: return tower.to_local(pts[i])
+	var twin_c: Vector3 = tower.twin_xf() * Vector3(0.0, 0.0, tower.twin_dist)
+	var roof_y: float = -StoneTower.STOREY * StoneTower.WAY_BRIDGE_STOREY + 0.3
+	var i_door := n_tunnel
+	while i_door < n - 1 and Vector2(tl.call(i_door).x - twin_c.x, tl.call(i_door).z - twin_c.z).length() > 12.0:
+		i_door += 1
+	var i_roof := i_door
+	while i_roof < n - 1 and tl.call(i_roof).y < roof_y - 0.2:
+		i_roof += 1
+	var i_facade := i_roof
+	while i_facade < n - 1 and Vector2(tl.call(i_facade).x, tl.call(i_facade).z).length() > StoneTower.FACADE_WALL + 2.0:
+		i_facade += 1
+	var stand := func(label: String, i: int, look_ahead := 8, pitch := -0.1, turn := 0.0) -> void:
+		var j := mini(i + look_ahead, n - 1)
+		var d := pts[j] - pts[i]
+		var yaw := atan2(-d.x, -d.z) + turn
+		p.global_position = pts[i] + Vector3.UP * 0.1
+		p.velocity = Vector3.ZERO
+		p.reset_physics_interpolation()
+		rig.set_view(1, yaw, pitch)
+		p.body.rotation.y = yaw
+		await _physics_frames(20)
+		await _frames(45)
+		_shot(dir, "82_way_%s" % label)
+	var cam := Camera3D.new()
+	cam.fov = 70.0
+	cam.far = 8000.0
+	world.add_child(cam)
+	var free := func(label: String, eye: Vector3, at: Vector3) -> void:
+		cam.global_position = eye
+		cam.look_at(at)
+		cam.make_current()
+		await _frames(60)
+		_shot(dir, "82_way_%s" % label)
+		cam.clear_current()
+	var out := (pts[0] - pts[12]).normalized()
+	await free.call("01_gate_far", pts[0] + out * 90.0 + Vector3.UP * 25.0, pts[8] + Vector3.UP * 6.0)
+	await free.call("02_gate_near", pts[0] + out * 30.0 + Vector3.UP * 4.0 + out.cross(Vector3.UP) * 10.0, pts[8] + Vector3.UP * 4.0)
+	await stand.call("03_gate_in", 4)
+	await stand.call("04_gallery", 12 + int((n_tunnel - 12) * 0.12))
+	await stand.call("05_tunnel_spiral", 12 + int((n_tunnel - 12) * 0.6))
+	await stand.call("06_slot_up", n_tunnel - 10, 6, 0.05)
+	var e: Vector3 = pts[n_tunnel - 1]
+	await free.call("07_hall", e + Vector3.UP * 5.0 + (e - pts[i_door]).normalized() * 6.0, pts[i_door] + Vector3.UP * 4.0)
+	await free.call("08_hall_wide", tower.to_global(Vector3(0.0, tower.hall().floor + 9.0, 0.0)), pts[i_door] + Vector3.UP * 3.0)
+	await stand.call("09_twin_door", i_door - 6)
+	await stand.call("10_twin_stair", (i_door + i_roof) / 2, 10, 0.15)
+	await stand.call("11_twin_stair_up", i_roof - 30, 10, 0.35)
+	await stand.call("12_twin_roof", i_roof + 3, 10, -0.05)
+	await stand.call("13_bridge", (i_roof + i_facade) / 2 + 6, 10, -0.05)
+	await stand.call("14_bridge_door", i_facade - 2, 6)
+	await stand.call("15_ramp", i_facade + (n - i_facade) / 3, 10, 0.1)
+	await stand.call("16_ramp_top", n - 30, 10, 0.15)
+	await stand.call("17_lobby_out", n - 10, 6)
+	var lobby = world.get("_lobby")
+	if lobby:
+		var s: Vector3 = lobby.start_global()
+		p.global_position = s
+		p.reset_physics_interpolation()
+		var yaw: float = tower.global_rotation.y
+		for v in [["18_spawn_front", 0.0, -0.1], ["19_spawn_back", PI, -0.2]]:
+			rig.set_view(1, yaw + v[1], v[2])
+			p.body.rotation.y = yaw + v[1]
+			await _physics_frames(10)
+			await _frames(45)
+			_shot(dir, "82_way_%s" % v[0])

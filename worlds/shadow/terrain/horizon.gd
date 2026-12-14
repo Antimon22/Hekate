@@ -531,3 +531,100 @@ func match_fog(density: float, vol_density: float, vol_length: float) -> void:
 		_mats[i].set_shader_parameter("vol_length", vol_length)
 		_mats[i].set_shader_parameter("haze_max", 0.95)
 	set_haze(1.0)
+
+
+## Cuts holes in the walkable surfaces (and what you see of them), for a
+## tunnel: every triangle that touches one of the holes, each [x, z, radius,
+## y0, y1] in this node's space, and reaches into its height band y0..y1
+## (all layers: a lower one runs on hidden under a higher one).
+func cut_holes(holes: Array) -> void:
+	if holes.is_empty():
+		return
+	const CELL := 32.0
+	var grid := {} # Vector2i -> holes touching that cell
+	for h: Array in holes:
+		var lo := Vector2i(floori((h[0] - h[2]) / CELL), floori((h[1] - h[2]) / CELL))
+		var hi := Vector2i(floori((h[0] + h[2]) / CELL), floori((h[1] + h[2]) / CELL))
+		for cx in range(lo.x, hi.x + 1):
+			for cz in range(lo.y, hi.y + 1):
+				var key := Vector2i(cx, cz)
+				if not grid.has(key):
+					grid[key] = []
+				grid[key].append(h)
+	var hit := func(a3: Vector3, b3: Vector3, c3: Vector3) -> bool:
+		var y0 := minf(a3.y, minf(b3.y, c3.y))
+		var y1 := maxf(a3.y, maxf(b3.y, c3.y))
+		var lo := Vector2i(floori(minf(a3.x, minf(b3.x, c3.x)) / CELL), floori(minf(a3.z, minf(b3.z, c3.z)) / CELL))
+		var hi := Vector2i(floori(maxf(a3.x, maxf(b3.x, c3.x)) / CELL), floori(maxf(a3.z, maxf(b3.z, c3.z)) / CELL))
+		var t := PackedVector2Array([Vector2(a3.x, a3.z), Vector2(b3.x, b3.z), Vector2(c3.x, c3.z)])
+		for cx in range(lo.x, hi.x + 1):
+			for cz in range(lo.y, hi.y + 1):
+				for h: Array in grid.get(Vector2i(cx, cz), []):
+					if y1 < h[3] or y0 > h[4]:
+						continue
+					var o := Vector2(h[0], h[1])
+					if Geometry2D.is_point_in_polygon(o, t):
+						return true
+					for e in 3:
+						if Geometry2D.get_closest_point_to_segment(o, t[e], t[(e + 1) % 3]).distance_to(o) < h[2]:
+							return true
+		return false
+	var cut := 0
+	for child in get_children():
+		var mi := child as MeshInstance3D
+		if mi == null or not (mi.mesh is ArrayMesh) or mi.mesh.get_surface_count() != 1:
+			continue
+		var ab := mi.mesh.get_aabb()
+		if not _holes_near(grid, CELL, Vector2(ab.position.x, ab.position.z), Vector2(ab.end.x, ab.end.z)):
+			continue
+		var arrays: Array = mi.mesh.surface_get_arrays(0)
+		if arrays[Mesh.ARRAY_INDEX] == null:
+			continue
+		var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var kept := PackedInt32Array()
+		kept.resize(idx.size())
+		var k := 0
+		for i in range(0, idx.size(), 3):
+			if hit.call(v[idx[i]], v[idx[i + 1]], v[idx[i + 2]]):
+				continue
+			kept[k] = idx[i]; kept[k + 1] = idx[i + 1]; kept[k + 2] = idx[i + 2]
+			k += 3
+		if k == idx.size():
+			continue
+		kept.resize(k)
+		arrays[Mesh.ARRAY_INDEX] = kept
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mi.mesh = mesh
+	if _ground == null:
+		return
+	for cs in _ground.get_children():
+		var shape := (cs as CollisionShape3D).shape as ConcavePolygonShape3D
+		if shape == null:
+			continue
+		var f := shape.get_faces()
+		var lo := Vector2(INF, INF)
+		var hi := Vector2(-INF, -INF)
+		for p in f:
+			lo = Vector2(minf(lo.x, p.x), minf(lo.y, p.z))
+			hi = Vector2(maxf(hi.x, p.x), maxf(hi.y, p.z))
+		if not _holes_near(grid, CELL, lo, hi):
+			continue
+		var kept := PackedVector3Array()
+		for i in range(0, f.size(), 3):
+			if hit.call(f[i], f[i + 1], f[i + 2]):
+				cut += 1
+			else:
+				kept.append_array([f[i], f[i + 1], f[i + 2]])
+		if kept.size() != f.size():
+			shape.set_faces(kept)
+	print("[horizon] %d holes, %d triangles of the ground cut away" % [holes.size(), cut])
+
+
+static func _holes_near(grid: Dictionary, cell: float, lo: Vector2, hi: Vector2) -> bool:
+	for cx in range(floori(lo.x / cell) - 1, floori(hi.x / cell) + 2):
+		for cz in range(floori(lo.y / cell) - 1, floori(hi.y / cell) + 2):
+			if grid.has(Vector2i(cx, cz)):
+				return true
+	return false
