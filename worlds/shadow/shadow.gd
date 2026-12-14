@@ -162,6 +162,8 @@ func _process(_delta: float) -> void:
 		_env = we.environment.duplicate()
 		we.environment = _env
 		_fog = Vector3(_env.fog_density, _env.fog_height_density, _env.volumetric_fog_density)
+		_horizon.match_fog(_fog.x, _fog.z if _env.volumetric_fog_enabled else 0.0, _env.volumetric_fog_length)
+		_haze_k = 1.0
 	# Safety: whoever gets below the lobby's floor somehow comes back to its start.
 	if _lobby and _lobby.holds(player.global_position) and _lobby.to_local(player.global_position).y < -3.0:
 		_put_player(_lobby.start_global(), _tower.global_rotation.y)

@@ -56,6 +56,7 @@ var _chain_half := 0.0 ## the chain patch: half its arc (radians), near and far 
 var _chain_r := Vector2.ZERO
 var _mats: Array[ShaderMaterial] = [] ## for set_haze
 var _haze: Array[float] = []
+var _vol: Array[float] = [] ## volumetric part of the haze (field fog copy), per material
 
 
 func _ready() -> void:
@@ -77,6 +78,7 @@ func _ready() -> void:
 	for m in [hill_mat, tree_mat]:
 		_mats.append(m)
 		_haze.append(0.0028) # the shader's default
+		_vol.append(0.0)
 	for li in layers.size():
 		var L: Dictionary = layers[li]
 		var noise := FastNoiseLite.new()
@@ -98,6 +100,7 @@ func _ready() -> void:
 		mtn_mat.set_shader_parameter("haze_max", 0.72)
 		_mats.append(mtn_mat)
 		_haze.append(0.00035)
+		_vol.append(0.0)
 		_build_mountains(mtn_mat)
 		if not chain_rows.is_empty():
 			_build_chain(mtn_mat)
@@ -358,3 +361,16 @@ func ground_height(x: float, z: float) -> float:
 func set_haze(k: float) -> void:
 	for i in _mats.size():
 		_mats[i].set_shader_parameter("haze_density", _haze[i] * k)
+		_mats[i].set_shader_parameter("vol_density", _vol[i] * k)
+
+
+## Give the hills and tree lines the field's own fog (the environment's fog
+## density and its volumetric fog, as built), so where the field ends and the
+## hills begin the haze is the same and no edge shows. The mountains keep
+## their thinner haze: far off, the field fog would flatten them to a wall.
+func match_fog(density: float, vol_density: float, vol_length: float) -> void:
+	for i in 2: # hills, tree lines
+		_haze[i] = density
+		_vol[i] = vol_density
+		_mats[i].set_shader_parameter("vol_length", vol_length)
+	set_haze(1.0)

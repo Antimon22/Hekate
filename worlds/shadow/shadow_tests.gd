@@ -17,6 +17,7 @@ extends Node
 ##   --willow=<dir>  look at the willow on the start hill and screenshot its strands in the wind, a gust and a meteor blast
 ##   --trees=<dir>   look at the island trees in the east from the start and up close, in wind and a meteor blast
 ##   --signposts=<dir> walk up to the first signposts at the footpath and screenshot them
+##   --haze=<dir>    the far hills and mountains against the field: from the grass round the compass, from the tower and flying
 ##   --tower=<dir>   the stone tower on the mountain: from the start, from its top over the field; a bird lands on it
 ## Without these args this node does nothing.
 
@@ -31,7 +32,7 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=", true, 1)
 		_args[kv[0]] = kv[1] if kv.size() > 1 else ""
-	if _args.has("shots") or _args.has("listen") or _args.has("meteor") or _args.has("stars") or _args.has("beetles") or _args.has("hands") or _args.has("lake") or _args.has("crows") or _args.has("mountains") or _args.has("fireflies") or _args.has("willow") or _args.has("trees") or _args.has("signposts") or _args.has("tower"):
+	if _args.has("shots") or _args.has("listen") or _args.has("meteor") or _args.has("stars") or _args.has("beetles") or _args.has("hands") or _args.has("lake") or _args.has("crows") or _args.has("mountains") or _args.has("fireflies") or _args.has("willow") or _args.has("trees") or _args.has("signposts") or _args.has("tower") or _args.has("haze"):
 		# Automated runs must not disturb whoever is at the desk: no focus
 		# stealing, window parked off-screen (start with --position too, so
 		# it never flashes up), and screenshots stay silent.
@@ -40,7 +41,7 @@ func _ready() -> void:
 		w.size = Vector2i(1920, 1080)
 		w.unfocusable = true
 		w.position = Vector2i(30000, 30000)
-		if _args.has("shots") or _args.has("lake") or _args.has("mountains") or _args.has("willow") or _args.has("trees") or _args.has("signposts") or _args.has("tower"):
+		if _args.has("shots") or _args.has("lake") or _args.has("mountains") or _args.has("willow") or _args.has("trees") or _args.has("signposts") or _args.has("tower") or _args.has("haze"):
 			AudioServer.set_bus_mute(0, true)
 	if _args.has("shots"):
 		_run_shots.call_deferred(_args["shots"])
@@ -72,6 +73,8 @@ func _ready() -> void:
 		_run_mountains.call_deferred(_args["mountains"])
 	elif _args.has("transform"):
 		_run_transform.call_deferred(_args["transform"])
+	elif _args.has("haze"):
+		_run_haze.call_deferred(_args["haze"])
 	elif _args.has("tower"):
 		_run_tower.call_deferred(_args["tower"])
 	elif _args.has("birdland"):
@@ -1364,4 +1367,40 @@ func _run_tower(dir: String) -> void:
 	bird.set("_pitch", -0.15)
 	await _frames(20)
 	_shot(dir, "60_tower_e_bird_on_top")
+	get_tree().quit()
+
+
+## --haze=<dir>: where the field meets the far hills and mountains: from the
+## grass in four directions, then from beside the tower and flying, looking
+## down over the field (the seam must not show, the hills not glow).
+func _run_haze(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	await _frames(150)
+	var world := get_tree().current_scene
+	var rig := _rig()
+	var start: float = rig.yaw
+	for i in 4:
+		rig.set_view(1, start + i * PI * 0.5, 0.03)
+		await _frames(40)
+		_shot(dir, "70_haze_ground_%d" % i)
+	var cam := Camera3D.new()
+	cam.fov = 70.0
+	cam.far = 8000.0
+	world.add_child(cam)
+	var tower: StoneTower = world.get("_tower")
+	var views: Array = []
+	if tower:
+		var tp := tower.global_position
+		var out := Vector3(-tp.x, 0.0, -tp.z).normalized()
+		views.append(["70_haze_tower", tp + out * 30.0 + Vector3.UP * 4.0, Vector3.ZERO])
+		views.append(["70_haze_tower_side", tp + out * 30.0 + Vector3.UP * 4.0, out.rotated(Vector3.UP, 0.9) * 1500.0])
+	views.append(["70_haze_fly_120", Vector3(-300.0, 120.0, 300.0), Vector3(400.0, 0.0, -400.0)])
+	views.append(["70_haze_fly_300", Vector3(0.0, 300.0, 0.0), Vector3(900.0, 0.0, 300.0)])
+	for v in views:
+		cam.global_position = v[1]
+		cam.look_at(v[2])
+		cam.make_current()
+		await _frames(60)
+		_shot(dir, v[0])
 	get_tree().quit()

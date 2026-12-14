@@ -21,10 +21,15 @@ uniform vec3 snow_color : source_color = vec3(0.62, 0.66, 0.74);
 uniform float snow_line = 950.0; // metres
 uniform float tree_spacing = 11.0; // metres between crowns
 uniform vec3 haze_color : source_color = vec3(0.13, 0.18, 0.3); // sRGB-picked; rather dim after the shader's scale
-uniform float haze_energy = 0.42;
-uniform float haze_density = 0.0028; // per metre: matches the field fog where they meet (~250 m)
-uniform float haze_max = 0.9;
-uniform float moon_side_haze = 4.5; // haze brighter toward the moon (forward scattering)
+uniform float haze_energy = 0.4; // the even fog
+uniform float vol_energy = 0.95; // the volumetric fog near the field: moonlit, brighter
+uniform float haze_density = 0.0028; // per metre (the hills get the field fog's, Horizon.match_fog)
+// The field also has volumetric fog, but only out to vol_length: beyond it
+// adds the same as there. The hills copy it, so field and hills meet seamlessly.
+uniform float vol_density = 0.0;
+uniform float vol_length = 300.0;
+uniform float haze_max = 0.95;
+uniform float moon_side_haze = 0.8; // haze brighter toward the moon (forward scattering)
 
 varying vec3 wpos;
 varying vec3 wnormal;
@@ -89,12 +94,19 @@ void fragment() {
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.1;
 
-	float f = min(1.0 - exp(-dist * haze_density), haze_max);
+	// Two layers, like the field's fog: the dark, even fog (haze_density) and
+	// the moonlit volumetric fog in front of it (vol_density, only out to
+	// vol_length, so it stops thickening there).
+	float a_far = 1.0 - exp(-dist * haze_density);
+	float a_vol = 1.0 - exp(-min(dist, vol_length) * vol_density);
+	float f = min(1.0 - (1.0 - a_far) * (1.0 - a_vol), haze_max);
 	vec3 view_dir = -to_cam / max(dist, 0.001);
 	float toward_moon = pow(max(dot(view_dir, fx_moon_dir), 0.0), 2.0);
 	// A burning meteor (fx_meteor.w) outshines the moon: the haze turns dim and red.
 	float mdim = clamp(fx_meteor.w, 0.0, 1.0);
-	vec3 haze = haze_color * haze_energy * (1.0 + moon_side_haze * toward_moon);
+	float lit = 1.0 + moon_side_haze * toward_moon;
+	vec3 haze = haze_color * (vol_energy * a_vol + haze_energy * a_far * (1.0 - a_vol)) * lit
+			/ max(1.0 - (1.0 - a_far) * (1.0 - a_vol), 0.001);
 	haze = mix(haze, vec3(0.5, 0.05, 0.02) * haze_energy, mdim * 0.85);
 	FOG = vec4(haze, f);
 }
