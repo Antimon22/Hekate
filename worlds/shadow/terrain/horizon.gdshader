@@ -29,7 +29,11 @@ uniform float haze_density = 0.0028; // per metre (the hills get the field fog's
 uniform float vol_density = 0.0;
 uniform float vol_length = 300.0;
 uniform float haze_max = 0.95;
-uniform float moon_side_haze = 0.8; // haze brighter toward the moon (forward scattering)
+// The fog lies low: above haze_fade_height.x (m) it thins away, by 1/e every
+// haze_fade_height.y metres, so mountains rise out of the fog band over the
+// field: their feet in it as thick as the far field, their slopes clearing.
+uniform vec2 haze_fade_height = vec2(60.0, 220.0);
+uniform float moon_side_haze = 2.2; // volumetric part brighter toward the moon (forward scattering, like the field's)
 
 varying vec3 wpos;
 varying vec3 wnormal;
@@ -97,15 +101,16 @@ void fragment() {
 	// Two layers, like the field's fog: the dark, even fog (haze_density) and
 	// the moonlit volumetric fog in front of it (vol_density, only out to
 	// vol_length, so it stops thickening there).
-	float a_far = 1.0 - exp(-dist * haze_density);
-	float a_vol = 1.0 - exp(-min(dist, vol_length) * vol_density);
+	float thin = exp(-max(wpos.y - haze_fade_height.x, 0.0) / haze_fade_height.y);
+	float a_far = 1.0 - exp(-dist * haze_density * thin);
+	float a_vol = 1.0 - exp(-min(dist, vol_length) * vol_density * thin);
 	float f = min(1.0 - (1.0 - a_far) * (1.0 - a_vol), haze_max);
 	vec3 view_dir = -to_cam / max(dist, 0.001);
 	float toward_moon = pow(max(dot(view_dir, fx_moon_dir), 0.0), 2.0);
 	// A burning meteor (fx_meteor.w) outshines the moon: the haze turns dim and red.
 	float mdim = clamp(fx_meteor.w, 0.0, 1.0);
 	float lit = 1.0 + moon_side_haze * toward_moon;
-	vec3 haze = haze_color * (vol_energy * a_vol + haze_energy * a_far * (1.0 - a_vol)) * lit
+	vec3 haze = haze_color * (vol_energy * a_vol * lit + haze_energy * a_far * (1.0 - a_vol))
 			/ max(1.0 - (1.0 - a_far) * (1.0 - a_vol), 0.001);
 	haze = mix(haze, vec3(0.5, 0.05, 0.02) * haze_energy, mdim * 0.85);
 	FOG = vec4(haze, f);

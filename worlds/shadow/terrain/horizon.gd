@@ -364,13 +364,15 @@ func set_haze(k: float) -> void:
 		_mats[i].set_shader_parameter("vol_density", _vol[i] * k)
 
 
-## Give the hills and tree lines the field's own fog (the environment's fog
+## Give the hills, tree lines and mountains the field's own fog (the environment's fog
 ## density and its volumetric fog, as built), so where the field ends and the
-## hills begin the haze is the same and no edge shows. The mountains keep
-## their thinner haze: far off, the field fog would flatten them to a wall.
+## hills begin the haze is the same and no edge shows. The mountains get it
+## too: their feet stand in the same fog band, their tops rise out of it
+## (the shader thins the even fog with height).
 func match_fog(density: float, vol_density: float, vol_length: float) -> void:
-	for i in 2: # hills, tree lines
+	for i in _mats.size(): # hills, tree lines, mountains
 		_haze[i] = density
 		_vol[i] = vol_density
 		_mats[i].set_shader_parameter("vol_length", vol_length)
+		_mats[i].set_shader_parameter("haze_max", 0.95)
 	set_haze(1.0)
