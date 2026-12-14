@@ -1,6 +1,6 @@
 # Plan: City of Life soll aussehen wie die 10 KI-Bilder
 
-Stand 14.12.2026. Schritt 0 und 1 umgesetzt, Rest offen.
+Stand 14.12.2026. Schritte 0 bis 2 umgesetzt, ab Schritt 3 offen.
 
 ## Vor jeder Sitzung
 1. Zielbilder ansehen. Sie liegen nur in `E:\Downloads\Downloads.zip` (`01..10_*.jpg`, Vergleich alt/neu
@@ -39,7 +39,7 @@ wichtigsten, weil man dort spielt.
 - Flächen wirken wie Klötze mit gekachelter Textur. Ziel: einzelne Steine, Bretter, Ziegel mit Kanten.
 - Kaum Bewuchs. Ziel: Gras, Moos, Efeu überall.
 - Wolkenmeer und Felsen sind glatt. Ziel: weiche, plastische Wolken und zerklüftete Klippen.
-  Das Wolkenmeer ist noch flach und hell, daher ist die Ferne noch zu weiß (Schritt 2).
+  ~~Wolkenmeer flach~~ Schritt 2. Offen: Nebelfetzen zwischen den Klippen (03, 05, 07) fehlen noch.
 
 ## Schritte (Reihenfolge = erst das, was mit wenig Arbeit am meisten bringt)
 Aufwand ist grob geschätzt in Arbeitssitzungen.
@@ -47,8 +47,8 @@ Aufwand ist grob geschätzt in Arbeitssitzungen.
 | # | Schritt | Wo | Bilder | Aufwand | Stand |
 |---|---|---|---|---|---|
 | 0 | Vergleichswerkzeug und Leistungs-Ausgangswert | `vergleich_tests.gd` | alle | klein | fertig |
-| 1 | Licht und Farbe: Sonne, Umgebungslicht dunkler, weniger Dunst oben, Bodennebel, Farbkorrektur, Himmel mit Abendwolken | `look.gd`, `post/grade.gdshader`, `sky/morning.gdshader` | alle | 1 | fertig, wartet auf dein Urteil |
-| 2 | Wolkenmeer plastisch, Klippen zerklüfteter mit Moos oben | `mountain/` | 03-08 | 1-2 | |
+| 1 | Licht und Farbe: Sonne, Umgebungslicht dunkler, weniger Dunst oben, Bodennebel, Farbkorrektur, Himmel mit Abendwolken | `look.gd`, `post/grade.gdshader`, `sky/morning.gdshader` | alle | 1 | fertig |
+| 2 | Wolkenmeer plastisch, Klippen zerklüfteter mit Moos oben | `mountain/` | 03-08 | 1-2 | fertig: `clouds.gdshader` (Wolkenberge per Parallax mit Eigenschatten), Klippen grau, senkrecht gestreckt, Moos an Kanten und Simsen, Wände seitlich zerklüfteter |
 | 3 | Materialien: 2k-PBR (Poly Haven, CC0) für Stein, Holz, Dachziegel, Rost; Moos per Shader auf Oberseiten und in Ritzen | `chunk_import.gd`, neue Shader | alle | 2 | |
 | 4 | Bewuchs: Gras auf Boden und Felsen, hängender Efeu, Büsche, Moospolster (MultiMesh mit Sichtweite) | `plants/` | 01, 04-10 | 2 | |
 | 5 | Stadt-Formen in Blender: unregelmäßige Steine mit Fasen, Dachschindeln, Balken, Fensterrahmen, Geländer, Bretterstege. Wege, Kanäle, Treppenhöhen unverändert | `city2.py` (liegt bei Tobias unter `E:\MonsterFabrik\Gefesselter_Gott\skripte\`, hier nicht vorhanden) -> `giant/model/stadt.glb` | 01-05, 09, 10 | 3-4 | |

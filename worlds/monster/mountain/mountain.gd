@@ -160,9 +160,11 @@ func _rock_material() -> ShaderMaterial:
 
 func _vertex(ix: int, iz: int) -> Vector3:
 	var p := Vector3(ix * CELL - HALF, _h[iz * _side + ix], iz * CELL - HALF)
-	if p.y < TOP - 1.0: # ragged sideways too, on the cliffs only
-		p.x += _noise.get_noise_3d(p.x * 3.0, p.y * 3.0, p.z) * 5.0
-		p.z += _noise.get_noise_3d(p.z * 3.0, p.y * 3.0, p.x) * 5.0
+	if p.y < TOP - 1.0: # ragged sideways too, on the cliffs only: bays, ribs and
+		# columns (the fine part changes fast with height: overhangs, cracks)
+		var k := clampf((TOP - 1.0 - p.y) / 6.0, 0.0, 1.0) # none at the very rim
+		p.x += (_noise.get_noise_3d(p.x * 3.0, p.y * 3.0, p.z) * 6.0 + _noise.get_noise_3d(p.x * 11.0, p.y * 4.0, p.z * 11.0) * 2.5) * k
+		p.z += (_noise.get_noise_3d(p.z * 3.0, p.y * 3.0, p.x) * 6.0 + _noise.get_noise_3d(p.z * 11.0, p.y * 4.0, p.x * 11.0) * 2.5) * k
 	return p
 
 
@@ -308,35 +310,45 @@ func _scatter(models: Array, count: int, near: float, far: float, small: float, 
 		add_child(mmi)
 
 
+## The sea of cloud: a lit sheet of heaped tops (clouds.gdshader) a little
+## below the ledges, and a darker one further down that shows through its gaps.
 func _build_clouds() -> void:
-	var shader := Shader.new()
-	shader.code = "shader_type spatial;
-render_mode unshaded, blend_mix, cull_disabled, shadows_disabled;
-uniform sampler2D noise : repeat_enable, filter_linear_mipmap;
-varying vec3 wp;
-void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
-void fragment() {
-	float n = texture(noise, wp.xz / 900.0 + vec2(TIME * 0.0016, 0.0)).r * 0.65
-		+ texture(noise, wp.xz / 260.0 - vec2(0.0, TIME * 0.004)).r * 0.35;
-	ALBEDO = mix(vec3(0.45, 0.52, 0.66), vec3(1.0, 0.9, 0.82), smoothstep(0.25, 0.75, n));
-	ALPHA = smoothstep(0.2, 0.6, n) * 0.92;
-}"
 	var tex := NoiseTexture2D.new()
 	tex.width = 512
 	tex.height = 512
 	tex.seamless = true
+	tex.generate_mipmaps = true
 	var fn := FastNoiseLite.new()
 	fn.frequency = 0.012
+	fn.fractal_octaves = 4
 	tex.noise = fn
-	var mat := ShaderMaterial.new()
-	mat.shader = shader
-	mat.set_shader_parameter("noise", tex)
-	for y in [-95.0, -120.0, -150.0]:
+	var cells := NoiseTexture2D.new()
+	cells.width = 512
+	cells.height = 512
+	cells.seamless = true
+	cells.generate_mipmaps = true
+	var cn := FastNoiseLite.new()
+	cn.noise_type = FastNoiseLite.TYPE_CELLULAR
+	cn.cellular_return_type = FastNoiseLite.RETURN_DISTANCE
+	cn.frequency = 0.02
+	cn.fractal_type = FastNoiseLite.FRACTAL_FBM
+	cn.fractal_octaves = 3
+	cn.fractal_gain = 0.4
+	cells.noise = cn
+	var shader := preload("res://worlds/monster/mountain/clouds.gdshader")
+	for layer: Array in [[-80.0, 1.0, Color(0.56, 0.53, 0.52)], [-125.0, 1.6, Color(0.4, 0.39, 0.43)]]:
+		var mat := ShaderMaterial.new()
+		mat.shader = shader
+		mat.set_shader_parameter("noise", tex)
+		mat.set_shader_parameter("cells", cells)
+		mat.set_shader_parameter("top_color", layer[2])
+		mat.set_shader_parameter("cover", layer[1])
 		var mi := MeshInstance3D.new()
 		var pm := PlaneMesh.new()
-		pm.size = Vector2(6000, 6000)
+		pm.size = Vector2(16000, 16000)
 		mi.mesh = pm
 		mi.material_override = mat
-		mi.position.y = y
+		mi.position.y = layer[0]
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.extra_cull_margin = 50.0
 		add_child(mi)

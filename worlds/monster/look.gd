@@ -61,8 +61,8 @@ func _ready() -> void:
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.7, 0.68, 0.68)
 	env.fog_sun_scatter = 0.3
-	env.fog_density = 0.0002
-	env.fog_aerial_perspective = 0.35
+	env.fog_density = 0.0001
+	env.fog_aerial_perspective = 0.2
 	env.fog_sky_affect = 0.0
 	env.fog_height = -40.0
 	env.fog_height_density = 0.012

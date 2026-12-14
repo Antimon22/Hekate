@@ -29,24 +29,25 @@ void sky() {
 	float up = max(d.y, 0.0);
 	vec3 sun = LIGHT0_DIRECTION;
 	float toward = max(dot(d, sun), 0.0);
-	vec3 horizon = mix(vec3(0.78, 0.76, 0.80), vec3(1.0, 0.66, 0.38), pow(toward, 1.6));
-	vec3 col = mix(horizon, vec3(0.46, 0.6, 0.82), pow(up, 0.5));
-	col = mix(col, vec3(0.2, 0.36, 0.66), pow(up, 1.3));
+	vec3 horizon = mix(vec3(0.74, 0.66, 0.64), vec3(1.0, 0.7, 0.44), pow(toward, 1.6));
+	vec3 col = mix(horizon, vec3(0.36, 0.5, 0.74), pow(up, 0.35));
+	col = mix(col, vec3(0.16, 0.28, 0.56), pow(up, 1.2));
 	col += vec3(1.0, 0.66, 0.34) * (pow(toward, 10.0) * 0.6 + pow(toward, 250.0) * 1.2);
-	if (d.y > 0.01) {
-		// Soft heaps of evening cloud: lit gold toward the sun, grey-violet bellies.
-		vec2 p = d.xz / (d.y + 0.12) * 1.4 + vec2(TIME * 0.004, 0.0);
+	if (d.y > 0.005) {
+		// Heaps of evening cloud: grey-violet bodies, gold where the sun gets at
+		// them (the side toward it, and all of them near it).
+		vec2 p = d.xz / (d.y + 0.1) * 1.2 + vec2(TIME * 0.004, 0.0);
 		float f = fbm(p);
-		float c = smoothstep(0.36, 0.66, f) * smoothstep(0.01, 0.2, d.y);
-		float belly = smoothstep(0.5, 0.85, fbm(p + vec2(0.06, 0.04)));
-		vec3 lit = mix(vec3(0.98, 0.9, 0.84), vec3(1.25, 0.86, 0.58), pow(toward, 2.5));
-		vec3 shade = mix(vec3(0.5, 0.48, 0.56), vec3(0.72, 0.56, 0.5), pow(toward, 2.0));
-		vec3 cloud = mix(lit, shade, belly * 0.75);
-		cloud += vec3(1.0, 0.7, 0.4) * pow(toward, 8.0) * (1.0 - c) * 0.8; // bright rims toward the sun
-		col = mix(col, cloud, c * 0.9);
+		float c = smoothstep(0.4, 0.62, f) * smoothstep(0.005, 0.12, d.y);
+		vec2 to_sun = normalize(sun.xz + vec2(1e-4)) * 0.08;
+		float lit_side = clamp((f - fbm(p + to_sun)) * 6.0 + 0.35, 0.0, 1.0);
+		vec3 body = mix(vec3(0.42, 0.42, 0.5), vec3(0.7, 0.55, 0.5), pow(toward, 2.0));
+		vec3 lit = mix(vec3(0.95, 0.86, 0.8), vec3(1.3, 0.9, 0.6), pow(toward, 2.0));
+		vec3 cloud = mix(body, lit, lit_side);
+		col = mix(col, cloud, c * 0.92);
 	}
 	col += vec3(1.0, 0.9, 0.7) * smoothstep(0.99975, 0.99988, dot(d, sun)) * 14.0;
 	// Below the horizon: the haze over the sea of cloud.
-	col = mix(col, vec3(0.8, 0.74, 0.72), smoothstep(0.0, -0.12, d.y));
+	col = mix(col, vec3(0.62, 0.55, 0.54), smoothstep(0.0, -0.12, d.y));
 	COLOR = col;
 }
