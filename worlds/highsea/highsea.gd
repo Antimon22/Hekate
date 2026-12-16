@@ -3,7 +3,8 @@ extends Node3D
 ## on it, lying across the wind and the waves as a drifting boat does. You
 ## arrive through a door on the boat, which sinks away a few seconds later.
 ## The wind blows all the time; F1 calls up a storm (and sends it away),
-## F2 sends something huge gliding by under the boat.
+## F2 calls the leviathan: each press another way (ten of them,
+## in random order: leviathan.gd).
 
 const Waves := preload("res://worlds/highsea/waves.gd")
 const Boat := preload("res://worlds/highsea/boat.gd")
@@ -26,6 +27,10 @@ var _boat_at := Vector3.ZERO
 var _yaw := 0.0
 var _bow_prev := Vector3.ZERO
 var _spray_cool := 0.0
+var _next_visit := -1 ## tests: the leviathan's next way (leviathan.gd); -1 = by chance
+var _ways_left: Array[int] = [] ## every way comes once, shuffled, before any comes again
+var _last_way := -1
+var _shove := Vector3.ZERO ## the boat pushed over the water, dying down
 var _share_t := 0.0
 var _known_players := 0
 const SHARE_EVERY := 2.0 ## seconds between telling the others how the sea stands
@@ -53,6 +58,8 @@ func _ready() -> void:
 	life.setup(sea.caustic_tex, Waves.wind_dir())
 	leviathan = preload("res://worlds/highsea/leviathan.gd").new()
 	leviathan.name = "Leviathan"
+	leviathan.boat = boat
+	leviathan.happened.connect(_leviathan_does)
 	add_child(leviathan)
 	_yaw = _beam_on()
 	_float(0.0)
@@ -67,6 +74,10 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--highseanet="):
 			add_child(preload("res://worlds/highsea/highsea_nettest.gd").new())
+		if a.begins_with("--levshots="):
+			var l := preload("res://worlds/highsea/leviathan_tests.gd").new()
+			l.dir = a.trim_prefix("--levshots=")
+			add_child(l)
 		if a.begins_with("--highseashots="):
 			var t := preload("res://worlds/highsea/highsea_tests.gd").new()
 			t.dir = a.trim_prefix("--highseashots=")
@@ -82,18 +93,73 @@ func _unhandled_input(event: InputEvent) -> void:
 			send_leviathan()
 
 
-## Something huge glides by under the boat, from a random side.
+## The leviathan comes, every time another way.
 func send_leviathan() -> void:
 	if leviathan.active:
 		return
+	var how := _next_visit
+	if how < 0:
+		if _ways_left.is_empty():
+			_ways_left.assign(range(10))
+			_ways_left.shuffle()
+			if _ways_left.back() == _last_way: # never the same twice running
+				_ways_left.push_front(_ways_left.pop_back())
+		how = _ways_left.pop_back()
+	_next_visit = -1
+	_last_way = how
+	var yaw := boat.global_rotation.y
+	var any := 1.0 if randf() < 0.5 else -1.0
+	# The side away from the sun: the light falls on whatever comes up there.
+	var lit := -1.0 if boat.global_basis.x.dot(sun.global_basis.z) > 0.0 else 1.0
 	var angle := randf() * TAU
 	var offset := randf_range(-4.0, 4.0)
-	_leviathan_pass(angle, offset)
-	Net.send_event("leviathan", [angle, offset])
+	match how:
+		leviathan.BESIDE, leviathan.HUMPS, leviathan.TAIL:
+			# Along the boat's side, so you see its whole length go by.
+			angle = yaw + (PI if randf() < 0.5 else 0.0) + randf_range(-0.12, 0.12)
+			offset = (14.0 if how == leviathan.HUMPS else 9.5) * any
+		leviathan.RISE:
+			angle = yaw
+			offset = lit
+		leviathan.CHASE:
+			angle = yaw + PI # from astern toward the bow
+			offset = any
+		leviathan.LEAP, leviathan.RAM:
+			# Square to the boat, coming from the lit side.
+			angle = yaw - lit * PI * 0.5
+			offset = 1.0
+		leviathan.LURK:
+			angle = yaw + (PI if randf() < 0.5 else 0.0)
+			offset = any
+	_leviathan_pass(angle, offset, how)
+	Net.send_event("leviathan", [angle, offset, how])
 
 
-func _leviathan_pass(angle: float, offset: float) -> void:
-	leviathan.pass_under(boat.global_position, angle, offset)
+func _leviathan_pass(angle: float, offset: float, how := 0) -> void:
+	leviathan.visit(boat.global_position, angle, offset, how)
+
+
+## What the leviathan does to the boat and to whoever stands in it.
+func _leviathan_does(what: String, at: Vector3, strength: float) -> void:
+	var away := boat.global_position - at
+	away.y = 0.0
+	var dist := away.length()
+	away = away.normalized()
+	# The same push in the boat's own frame: to the side it rolls, lengthwise it pitches.
+	var own := boat.global_basis.inverse() * away
+	match what:
+		"roar":
+			FX.shake.emit(1.5)
+			boat.kick(-own.x * 0.75, own.z * 0.3, -0.5)
+			_shove += away * 2.2
+		"hit":
+			FX.shake.emit(1.2)
+			boat.kick(-own.x * 1.0, own.z * 0.35, 1.3)
+			_shove += away * 3.2
+		"splash":
+			var near := strength * (1.0 - smoothstep(8.0, 45.0, dist))
+			FX.shake.emit(near * 0.8)
+			boat.kick(-own.x * 0.5 * near, own.z * 0.2 * near, 0.6 * near)
 
 
 func toggle_storm() -> void:
@@ -107,7 +173,7 @@ func net_event(event: String, from_id: int, args: Array) -> void:
 	if event == "storm" and not args.is_empty():
 		weather.set_storm(bool(args[0]))
 	elif event == "leviathan" and args.size() >= 2:
-		_leviathan_pass(float(args[0]), float(args[1]))
+		_leviathan_pass(float(args[0]), float(args[1]), int(args[2]) if args.size() > 2 else 0)
 	elif event == "sea" and args.size() >= 5:
 		# Everyone shares one sea, one boat and one sky: the player with the
 		# lowest id (the host, if here) keeps them, the others follow.
@@ -160,7 +226,8 @@ func _physics_process(delta: float) -> void:
 	_time += delta
 	var s: float = weather.storm
 	# Drift downwind, slowly turning to lie across the wind, swaying.
-	_boat_at += Waves.wind_dir() * lerpf(0.25, 1.4, s) * delta
+	_boat_at += (Waves.wind_dir() * lerpf(0.25, 1.4, s) + _shove) * delta
+	_shove *= exp(-delta * 1.1)
 	var sway := sin(_time * 0.11) * lerpf(0.12, 0.3, s) + sin(_time * 0.037) * 0.08
 	_yaw = lerp_angle(_yaw, _beam_on() + sway, 1.0 - exp(-delta * 0.3))
 	_float(delta)
@@ -177,6 +244,8 @@ func _process(delta: float) -> void:
 	var sky_light := Color(0.42, 0.52, 0.66).lerp(Color(0.07, 0.075, 0.08), s)
 	sea.update(_time, s, sun, sky_light)
 	life.storm = s
+	leviathan.wave_time = _time
+	leviathan.storm = s
 	life.update(delta, _time, sun.global_basis.z)
 	sea.material.set_shader_parameter("boat_inv", Projection(boat.global_transform.affine_inverse()))
 	var sh: Array = leviathan.shade()

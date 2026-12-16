@@ -616,6 +616,14 @@ func ride(height: Callable, at: Vector3, yaw: float, heel: float, delta: float) 
 	global_transform = Transform3D(b * Basis.from_euler(Vector3(_pitch, 0.0, _roll)), Vector3(at.x, _heave - 0.03, at.z))
 
 
+## A blow from outside: turning speeds (rad/s) and lift (m/s) the springs then
+## swing out (the leviathan's shoves, splashes and roar).
+func kick(roll: float, pitch: float, lift: float) -> void:
+	_vr += roll
+	_vp += pitch
+	_vh += lift
+
+
 ## World position of a point on the boat (bow: Vector3(0, sheer(0), z_at(0))).
 func point(local: Vector3) -> Vector3:
 	return global_transform * local
