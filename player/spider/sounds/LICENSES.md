@@ -1,0 +1,66 @@
+# Quellen der Spinnen-Geraeusche (alle CC0 1.0, freesound.org)
+
+- 134025: Necksnap_build.wav by danielrutterfilms https://freesound.org/s/134025/
+- 147017: Splat by JustInvoke https://freesound.org/s/147017/
+- 161218: Dry flowers and twigs rustling.wav by lolamadeus https://freesound.org/s/161218/
+- 175226: creatures-scuttle-fast-01.wav by MinigunFiend https://freesound.org/s/175226/
+- 202108: Spider Chattering.wav by spookymodem https://freesound.org/s/202108/
+- 216882: squishes.wav by Eneasz https://freesound.org/s/216882/
+- 222363: SFX_gross-guts-slime-goo by Perel https://freesound.org/s/222363/
+- 234335: Breath by mcroce https://freesound.org/s/234335/
+- 235529: Predator Clicking 3 by SlendyManGame https://freesound.org/s/235529/
+- 242634: weird laugh.wav by Reitanna https://freesound.org/s/242634/
+- 255694: spider squeek.aiff by benagain28 https://freesound.org/s/255694/
+- 266014: Fast Crawling Bu by dasrealized https://freesound.org/s/266014/
+- 269111: Hissing by VisualPony https://freesound.org/s/269111/
+- 275652: female evil laughter.wav by Me_Is_Chaos https://freesound.org/s/275652/
+- 321604: Tactactac.wav by corentin_faucher https://freesound.org/s/321604/
+- 333832: Demonic Woman Scream.wav by nick121087 https://freesound.org/s/333832/
+- 338267: FemaleZombie1.wav by mazlyn https://freesound.org/s/338267/
+- 343927: hiss2.wav by Reitanna https://freesound.org/s/343927/
+- 343928: hiss3.wav by Reitanna https://freesound.org/s/343928/
+- 346373: Throwing / Whip Effect by denao270 https://freesound.org/s/346373/
+- 347349: rpg - zombie girl battle sounds.wav by mvVoiceActing https://freesound.org/s/347349/
+- 347912: scary laughing sound effect 2 Rea.wav by reasanka https://freesound.org/s/347912/
+- 366094: Succubus Laughter by bevibeldesign https://freesound.org/s/366094/
+- 366893: Duct tape.wav by Marissrar https://freesound.org/s/366893/
+- 369915: Scotch Tape.wav by Mrthenoronha https://freesound.org/s/369915/
+- 384992: woman sigh by threadzz https://freesound.org/s/384992/
+- 389590: Swing Woosh by Jofae https://freesound.org/s/389590/
+- 398278: Female Scream 2 by DRFX https://freesound.org/s/398278/
+- 403966: wiggle.mp3 by nikki_bass https://freesound.org/s/403966/
+- 406089: Hissing Sound.wav by Yin_Yang_Jake007 https://freesound.org/s/406089/
+- 408572: 43.Spider_steps.wav by miguelab1998 https://freesound.org/s/408572/
+- 417299: Insect chittering.wav by guitar_paul1 https://freesound.org/s/417299/
+- 417826: Witch Cackle by AntumDeluge https://freesound.org/s/417826/
+- 435896: squishy_flesh_thingy_seamless.wav by 1urker https://freesound.org/s/435896/
+- 442772: Slime Squish by qubodup https://freesound.org/s/442772/
+- 445109: Mud Splat by Breviceps https://freesound.org/s/445109/
+- 445968: So slimy! by Breviceps https://freesound.org/s/445968/
+- 447929: Step on a slug (Splat!) 1 by Breviceps https://freesound.org/s/447929/
+- 447930: Step on a slug (Splat!) 2 by Breviceps https://freesound.org/s/447930/
+- 454869: sticky textures (alien new born) by Native_Cell https://freesound.org/s/454869/
+- 490300: Finger tapping by Brother Barrabas https://freesound.org/s/490300/
+- 501015: Leather Stress 1 (Short) by Crinkem https://freesound.org/s/501015/
+- 504626: BODY FALL - V HVY - DIRT by leonelmail https://freesound.org/s/504626/
+- 505185: Angry spider monster by Darsycho https://freesound.org/s/505185/
+- 508165: Slimy Bugs Crawling.mp3 by taman21 https://freesound.org/s/508165/
+- 50943: Sticky Mouth Sounds by qubodup https://freesound.org/s/50943/
+- 512472: Alien Clicks.wav by michael_grinnell https://freesound.org/s/512472/
+- 553374: Snake Hiss by xoiziox https://freesound.org/s/553374/
+- 559079: Foley_Leather_Stress_Mono.wav by Nox_Sound https://freesound.org/s/559079/
+- 559107: Possessed Laugh.wav by AgentA1cr https://freesound.org/s/559107/
+- 60013: Whoosh by qubodup https://freesound.org/s/60013/
+- 623684: Spider Horde (1 min) STEREO 01.wav by HumanPaperclip https://freesound.org/s/623684/
+- 651488: DCA Alien Bug Crawl.aif by darcyadam https://freesound.org/s/651488/
+- 663651: Woman Exasperated Sigh, Breathe Out by monsterthing https://freesound.org/s/663651/
+- 751338: Slime Attack 1 by qubodup https://freesound.org/s/751338/
+- 760564: Insect by NoisyRedFox https://freesound.org/s/760564/
+- 761559: crab walking by stuniverso https://freesound.org/s/761559/
+- 800277: Insect Animal Growl Chitter by SecureSubset https://freesound.org/s/800277/
+- 828623: bug legs tapping by c64cosmin https://freesound.org/s/828623/
+- 838820: Major Effort and Fear by Artistic_Dragonborn https://freesound.org/s/838820/
+- 845993: WOODCrck_Snap-Small-Dry-Twigs-High-Pitch_Dakenber_H1e-32b by Dakenber https://freesound.org/s/845993/
+- 850963: Reverbera x0 10 - Sibilant Female Hiss - complex pitch sustained by REVERBERA https://freesound.org/s/850963/
+- 89933: InsectSpider_riding.wav by cormi https://freesound.org/s/89933/
+- 93775: Female Laugh.wav by rdneubauer https://freesound.org/s/93775/

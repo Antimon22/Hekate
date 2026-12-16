@@ -1,0 +1,156 @@
+{
+ "idle": {
+  "dauer": 4.0,
+  "schleife": true
+ },
+ "walk": {
+  "dauer": 0.4,
+  "schleife": true,
+  "tempo": 5.6521739130434785,
+  "tritte": [
+   0.0,
+   0.365,
+   0.41,
+   0.455,
+   0.5,
+   0.865,
+   0.91,
+   0.955
+  ]
+ },
+ "run": {
+  "dauer": 0.3,
+  "schleife": true,
+  "tempo": 8.817391304347828,
+  "tritte": [
+   0.0,
+   0.365,
+   0.41,
+   0.455,
+   0.5,
+   0.865,
+   0.91,
+   0.955
+  ]
+ },
+ "crouch": {
+  "dauer": 3.0,
+  "schleife": true
+ },
+ "crouch_walk": {
+  "dauer": 0.6,
+  "schleife": true,
+  "tempo": 2.4166666666666665,
+  "tritte": [
+   0.0,
+   0.365,
+   0.41,
+   0.455,
+   0.5,
+   0.865,
+   0.91,
+   0.955
+  ]
+ },
+ "turn_l": {
+  "dauer": 0.48,
+  "schleife": true,
+  "grad": 150.0,
+  "tritte": [
+   0.0,
+   0.365,
+   0.41,
+   0.455,
+   0.5,
+   0.865,
+   0.91,
+   0.955
+  ]
+ },
+ "turn_r": {
+  "dauer": 0.48,
+  "schleife": true,
+  "grad": -150.0,
+  "tritte": [
+   0.0,
+   0.365,
+   0.41,
+   0.455,
+   0.5,
+   0.865,
+   0.91,
+   0.955
+  ]
+ },
+ "jump_start": {
+  "dauer": 0.4,
+  "schleife": false,
+  "absprung": 0.28
+ },
+ "jump_air": {
+  "dauer": 0.8,
+  "schleife": true
+ },
+ "jump_land": {
+  "dauer": 0.55,
+  "schleife": false
+ },
+ "web_shoot": {
+  "dauer": 1.1,
+  "schleife": false,
+  "schuss": 0.55
+ },
+ "web_attach": {
+  "dauer": 1.5,
+  "schleife": false,
+  "kontakt": 0.42000000000000004,
+  "klebt": 0.96,
+  "spitze": [
+   8.506528272576863e-15,
+   0.01500016450881958,
+   -0.7703146934509277
+  ]
+ },
+ "rope_idle": {
+  "dauer": 2.4,
+  "schleife": true
+ },
+ "rope_walk": {
+  "dauer": 0.45,
+  "schleife": true,
+  "tempo": 1.911111111111111,
+  "tritte": [
+   0.0,
+   0.365,
+   0.41,
+   0.455,
+   0.5,
+   0.865,
+   0.91,
+   0.955
+  ]
+ },
+ "rope_on": {
+  "dauer": 1.25,
+  "schleife": false,
+  "absprung": 0.3125,
+  "landung": 0.75
+ },
+ "rope_off": {
+  "dauer": 0.45,
+  "schleife": false,
+  "absprung": 0.34
+ },
+ "masse": {
+  "hinterleib": [
+   0,
+   1.2,
+   0.1
+  ],
+  "spitze": [
+   0,
+   0.93,
+   -1.23
+  ]
+ }
+}

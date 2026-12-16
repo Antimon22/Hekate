@@ -255,6 +255,12 @@ func _pour_beetles(at: Vector3, s: int) -> void:
 
 
 # ------------------------------------------------------------ crow form ----
+## Grass and earth underfoot (the spider's feet sound softer), or stone?
+func ground_is_soft(collider: Object) -> bool:
+	var up := (collider as Node).get_parent()
+	return up is Terrain or up is Horizon
+
+
 # Key 1 belongs to the player (CrowForm); these hooks tell its crows about
 # Shadow: the terrain and the lake, the rocks to perch on, the 1.6 m grass.
 

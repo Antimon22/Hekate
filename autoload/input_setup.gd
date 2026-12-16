@@ -23,6 +23,12 @@ const KEYS := {
 	"net_menu": [KEY_N],
 	"profile": [KEY_P],
 	"home_key": [KEY_K],
+	"web_climb": [KEY_E],
+	"web_shoot": [],
+}
+
+const MOUSE_BUTTONS := {
+	"web_shoot": [MOUSE_BUTTON_LEFT],
 }
 
 const PAD_BUTTONS := {
@@ -31,6 +37,8 @@ const PAD_BUTTONS := {
 	"sprint": [JOY_BUTTON_LEFT_STICK],
 	"toggle_camera": [JOY_BUTTON_Y],
 	"inspect_hands": [JOY_BUTTON_X],
+	"web_shoot": [JOY_BUTTON_RIGHT_SHOULDER],
+	"web_climb": [JOY_BUTTON_LEFT_SHOULDER],
 }
 
 const PAD_AXES := {
@@ -51,6 +59,12 @@ func _enter_tree() -> void:
 		for key in KEYS[action]:
 			var ev := InputEventKey.new()
 			ev.physical_keycode = key
+			InputMap.action_add_event(action, ev)
+	for action in MOUSE_BUTTONS:
+		_ensure(action)
+		for button in MOUSE_BUTTONS[action]:
+			var ev := InputEventMouseButton.new()
+			ev.button_index = button
 			InputMap.action_add_event(action, ev)
 	for action in PAD_BUTTONS:
 		_ensure(action)

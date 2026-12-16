@@ -6,6 +6,7 @@ extends Node
 ##
 ##   Main  the shadow figure; key 1 turns you into a flock of crows
 ##   Ork   the orc warrior (art/orc/orc.glb), heavier, no transformation yet
+##   Spinnenfrau  eight legs, moves by itself (player/spider/): shoots threads, walks on them
 
 signal changed(profile: Profile)
 
@@ -28,6 +29,11 @@ class Profile extends RefCounted:
 	var jump_height := 1.5
 	var can_bird := false ## key 1: turn into crows
 	var shadow_hands := false ## first-person shadow hands (F3)
+	## A body that is not a two-legged one: a script (Node3D) that shows and
+	## moves it (see SpiderForm: setup, drive, leave, net_bits, apply_bits, net_event).
+	var form: GDScript
+	var third_distance := 3.8 ## third-person camera distance
+	var tag_height := 2.15 ## the name above their head in co-op
 
 
 var list: Array[Profile] = []
@@ -56,6 +62,19 @@ func _ready() -> void:
 	orc.sprint_speed = 7.4
 	orc.jump_height = 1.15
 	list.append(orc)
+
+	var spider := Profile.new()
+	spider.id = "spider"
+	spider.title = "Spinnenfrau"
+	spider.form = load("res://player/spider/spider_form.gd")
+	spider.eye_height = 2.08 # 2.3 m tall
+	spider.third_height = 2.3
+	spider.third_distance = 5.4 # her legs reach far
+	spider.tag_height = 2.65
+	spider.walk_speed = 5.0 # what her clips do (SpiderForm)
+	spider.sprint_speed = 7.8
+	spider.jump_height = 2.0
+	list.append(spider)
 
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS) == OK:

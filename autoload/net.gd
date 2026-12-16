@@ -207,6 +207,11 @@ func _event(event: String, args: Array) -> void:
 		if form and same_world(multiplayer.get_remote_sender_id()):
 			form.net_bird_event(multiplayer.get_remote_sender_id(), args[0])
 		return
+	if event == "spider": # threads: they belong to that player's body
+		var pup := get_puppet(multiplayer.get_remote_sender_id())
+		if pup and pup.form and pup.form.has_method("net_event"):
+			pup.form.net_event(args)
+		return
 	var scene := get_tree().current_scene
 	if scene and scene.has_method("net_event") and same_world(multiplayer.get_remote_sender_id()):
 		scene.net_event(event, multiplayer.get_remote_sender_id(), args)

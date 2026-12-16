@@ -76,11 +76,16 @@ func _ready() -> void:
 ## movement. Profiles with their own model get it next to the mannequin,
 ## which stays (hidden) and drives the new model through a Retarget.
 var profile_index := 0
+## The body of a profile that moves by itself (the spider), or null.
+var form: Node3D
 
 func apply_profile(i: int) -> void:
 	var p := Profiles.get_profile(i)
 	profile_index = Profiles.list.find(p)
 	var mannequin := body.get_node("Model") as Node3D
+	if is_instance_valid(form):
+		form.leave()
+	form = null
 	for old in [body.get_node_or_null("AltModel"), get_node_or_null("Retarget")]:
 		if old:
 			old.get_parent().remove_child(old)
@@ -96,6 +101,15 @@ func apply_profile(i: int) -> void:
 		add_child(r)
 		r.setup(mannequin.find_children("*", "Skeleton3D", true, false)[0],
 			alt.find_children("*", "Skeleton3D", true, false)[0], p.bone_map, p.scale_ratio)
+	elif p.form:
+		form = p.form.new()
+		form.name = "AltModel"
+		form.setup(self)
+		alt = form
+		body.add_child(alt)
+	var tag := get_node_or_null("NameTag") as Node3D
+	if tag:
+		tag.position.y = p.tag_height
 	for gi: GeometryInstance3D in mannequin.find_children("*", "GeometryInstance3D", true, false):
 		gi.visible = alt == null # the eyes too
 	walk_speed = p.walk_speed
@@ -104,6 +118,7 @@ func apply_profile(i: int) -> void:
 	if rig:
 		rig.first_height = p.eye_height
 		rig.third_height = p.third_height
+		rig.third_distance = p.third_distance
 		rig.reapply_mode()
 		var hands := rig.get_node_or_null("Pitch/SpringArm/Camera/Hands")
 		if hands:
@@ -118,7 +133,8 @@ func grounded() -> bool:
 ## What the other games need besides position and velocity (see Net._state).
 func net_flags() -> int:
 	return (1 if is_crouching else 0) | (2 if is_sprinting else 0) \
-		| (4 if grounded() else 0) | (8 if visible else 0) | (profile_index << 4)
+		| (4 if grounded() else 0) | (8 if visible else 0) | (profile_index << 4) \
+		| ((form.net_bits() & 15) << 8 if form else 0)
 
 
 ## Puppet: a new state from its player's game (about 20 a second).
@@ -139,6 +155,8 @@ func apply_remote(pos: Vector3, yaw: float, vel: Vector3, flags: int) -> void:
 	is_sprinting = flags & 2 != 0
 	if clampi((flags >> 4) & 15, 0, Profiles.list.size() - 1) != profile_index:
 		apply_profile((flags >> 4) & 15) # they switched profile: their new body
+	if form:
+		form.apply_bits((flags >> 8) & 15)
 	visible = flags & 8 != 0
 	_net_pos = pos
 	_net_vel = vel
@@ -170,6 +188,9 @@ func _physics_process(delta: float) -> void:
 	var input := Vector2.ZERO if Net.typing \
 		else Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var wish := Basis(Vector3.UP, rig.yaw) * Vector3(input.x, 0.0, input.y)
+	if form: # it moves by itself
+		form.drive(delta, wish, _held("sprint"), _held("crouch"))
+		return
 	var on_floor := is_on_floor()
 	_update_crouch(on_floor)
 	is_sprinting = _held("sprint") and input.length() > 0.1 and not is_crouching
