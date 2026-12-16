@@ -33,6 +33,7 @@ func _kind(mesh: Mesh, size: float, count: int, rings: int, shader: Shader, valu
 	mat.shader = shader
 	mat.set_shader_parameter("ground_map", _map)
 	mat.set_shader_parameter("noise_tex", NOISE)
+	mat.set_shader_parameter("earth_map", mountain._earth_tex)
 	for k: String in values:
 		mat.set_shader_parameter(k, values[k])
 	mesh.surface_set_material(0, mat)

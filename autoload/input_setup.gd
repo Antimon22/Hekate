@@ -11,6 +11,7 @@ const KEYS := {
 	"jump": [KEY_SPACE],
 	"crouch": [KEY_CTRL, KEY_C],
 	"toggle_camera": [KEY_V],
+	"free_camera": [KEY_F6],
 	"inspect_hands": [KEY_F3],
 	"toggle_debug": [KEY_F5],
 	"cycle_aa": [KEY_F7],

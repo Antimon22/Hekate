@@ -37,6 +37,12 @@ enum Mode { THIRD, FIRST }
 var yaw := 0.0
 var pitch := -0.12
 var player: Player
+## F6: third person in which the mouse only turns the camera. The character
+## keeps the direction it set off in until other movement keys are pressed.
+var free_look := false
+var _before_free := Mode.FIRST
+var _walk_yaw := 0.0
+var _walk_keys := Vector2i.ZERO
 
 var _dip := 0.0
 var _dip_vel := 0.0
@@ -68,6 +74,8 @@ func reset_view() -> void:
 func set_view(new_mode: Mode, new_yaw: float, new_pitch: float) -> void:
 	yaw = new_yaw
 	pitch = new_pitch
+	if new_mode == Mode.FIRST:
+		free_look = false
 	if new_mode != mode:
 		mode = new_mode
 		_apply_mode(true)
@@ -81,9 +89,30 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		yaw -= event.relative.x * mouse_sensitivity
 		pitch -= event.relative.y * mouse_sensitivity
+	elif event.is_action_pressed("free_camera") and not event.is_echo():
+		free_look = not free_look
+		if free_look:
+			_before_free = mode
+			mode = Mode.THIRD
+		else:
+			mode = _before_free
+		_walk_keys = Vector2i.ZERO
+		_apply_mode(false)
 	elif event.is_action_pressed("toggle_camera"):
+		free_look = false
 		mode = Mode.FIRST if mode == Mode.THIRD else Mode.THIRD
 		_apply_mode(false)
+
+
+## The direction "forward" means for the movement keys.
+func walk_yaw(input: Vector2) -> float:
+	if not free_look:
+		return yaw
+	var keys := Vector2i(roundi(input.x), roundi(input.y)) if input.length() > 0.1 else Vector2i.ZERO
+	if keys != _walk_keys:
+		_walk_keys = keys
+		_walk_yaw = yaw
+	return _walk_yaw
 
 
 ## Profile changed (eye heights, body meshes): set the view up again.
@@ -94,7 +123,7 @@ func reapply_mode() -> void:
 func _apply_mode(snap: bool) -> void:
 	var first := mode == Mode.FIRST
 	arm.spring_length = 0.0 if first else third_distance
-	arm.position.x = 0.0 if first else shoulder_offset
+	arm.position.x = 0.0 if first or free_look else shoulder_offset
 	if snap:
 		_height = first_height if first else third_height
 		cam.fov = first_fov if first else third_fov

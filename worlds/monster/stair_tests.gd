@@ -10,7 +10,7 @@ func _ready() -> void:
 	for sprint in [false, true]:
 		for side in [-0.8, -0.4, 0.0, 0.4, 0.8]:
 			for deg in [-20.0, -8.0, 0.0, 8.0, 20.0]:
-				p.global_position = Vector3(-55.5, -0.2, -9.0 + side)
+				p.global_position = Vector3(-55.5, 0.5, -9.0 + side) # over the earth
 				p.velocity = Vector3.ZERO
 				p.reset_physics_interpolation()
 				p.rig.yaw = -PI * 0.5 + deg_to_rad(deg)

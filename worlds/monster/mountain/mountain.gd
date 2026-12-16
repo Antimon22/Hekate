@@ -12,11 +12,15 @@ const RIM := 18.0 ## flat ground kept round the footprint (m)
 const DEPTH := 190.0
 const ASSETS := "res://worlds/monster/assets/"
 const FINE := 8 ## a cell with a hollow in it is cut into FINE x FINE
+const EARTH_HALF := 240 ## earth.png: one pixel per metre, +- this, one step = 1 cm
 const HOLLOW := 0.62 ## depth of the bowls under the blood
 
 var _side := int(HALF * 2.0 / CELL) + 1
 var _dist := PackedFloat32Array() ## metres to the footprint
 var _h := PackedFloat32Array()
+var _base := PackedFloat32Array() ## _h without the swell of the earth
+var _earth := PackedByteArray()
+var _earth_tex: Texture2D
 var _noise := FastNoiseLite.new()
 var _rng := RandomNumberGenerator.new()
 var _ground_mi: MeshInstance3D
@@ -75,7 +79,7 @@ func growth_map() -> Image:
 			var a := _h[maxi(iz - 1, 0) * _side + ix]
 			var b := _h[mini(iz + 1, _side - 1) * _side + ix]
 			var steep := Vector2(r - l, b - a).length() / (CELL * 2.0)
-			data[i * 2] = _h[i]
+			data[i * 2] = _base[i] # the plants add the earth themselves
 			data[i * 2 + 1] = 1.0 - (smoothstep(2.0, 3.2, steep) if _h[i] > TOP - 1.0 else smoothstep(0.5, 1.0, steep)) if _h[i] > -60.0 else 0.0
 	for h: Array in _hollows:
 		var at: Vector3 = h[0]
@@ -168,8 +172,60 @@ func _heights() -> void:
 				_h[i] = maxf(_h[i], TOP) + lifted[i] * 1.08 + _noise.get_noise_2d(ix * 9.0, iz * 9.0) * minf(lifted[i], 1.0) * 0.45
 
 
+	# The flat top is earth, not a floor: it swells and dips a little, and rises
+	# round everything that stands on it (earth.png, worked out from the feet of
+	# the city's walls and pillars).
+	_base = _h.duplicate()
+	_earth_tex = load("res://worlds/monster/mountain/earth.png")
+	var img := _earth_tex.get_image()
+	if img.is_compressed():
+		img.decompress()
+	img.convert(Image.FORMAT_L8)
+	_earth = img.get_data()
+	for iz in _side:
+		for ix in _side:
+			_h[iz * _side + ix] += _swell(ix * CELL - HALF, iz * CELL - HALF)
+
+
+func _earth_at(ix: int, iz: int) -> float:
+	if absi(ix) > EARTH_HALF or absi(iz) > EARTH_HALF:
+		return 0.0
+	return _earth[(iz + EARTH_HALF) * (EARTH_HALF * 2 + 1) + ix + EARTH_HALF] * 0.01
+
+
+## How high the earth has swelled at world x/z (two triangles per metre).
+func _swell(x: float, z: float) -> float:
+	var ix := floori(x)
+	var iz := floori(z)
+	var fx := x - ix
+	var fz := z - iz
+	if fx == 0.0 and fz == 0.0:
+		return _earth_at(ix, iz)
+	var b := _earth_at(ix + 1, iz)
+	var c := _earth_at(ix, iz + 1)
+	if fx + fz <= 1.0:
+		var a := _earth_at(ix, iz)
+		return a + (b - a) * fx + (c - a) * fz
+	var d := _earth_at(ix + 1, iz + 1)
+	return d + (c - d) * (1.0 - fx) + (b - d) * (1.0 - fz)
+
+
+func _swells(ix: int, iz: int) -> bool:
+	var x := int(ix * CELL - HALF)
+	var z := int(iz * CELL - HALF)
+	for j in range(z, z + 5):
+		for i in range(x, x + 5):
+			if _earth_at(i, j) > 0.0:
+				return true
+	return false
+
+
 ## Height of the mountain at world x/z (the two triangles of the cell).
 func get_height(x: float, z: float) -> float:
+	return _tri(_base, x, z) + _swell(x, z)
+
+
+func _tri(_h: PackedFloat32Array, x: float, z: float) -> float:
 	var gx := clampf((x + HALF) / CELL, 0.0, _side - 1.001)
 	var gz := clampf((z + HALF) / CELL, 0.0, _side - 1.001)
 	var ix := int(gx)
@@ -234,6 +290,7 @@ func _build_ground() -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_smooth_group(-1) # faceted: broken rock
 	var faces := PackedVector3Array()
+	var soft := [PackedVector3Array(), PackedVector3Array(), PackedColorArray(), PackedInt32Array()]
 	for iz in _side - 1:
 		for ix in _side - 1:
 			var a := _vertex(ix, iz)
@@ -243,6 +300,9 @@ func _build_ground() -> void:
 			if maxf(a.y, maxf(b.y, maxf(c.y, d.y))) < -DEPTH + 40.0:
 				continue # hidden under the cloud
 			var tris: Array = [a, b, c, b, d, c]
+			if not fine.has(Vector2i(ix, iz)) and _swells(ix, iz):
+				_earth_cell(ix, iz, soft, faces)
+				continue
 			if fine.has(Vector2i(ix, iz)):
 				tris = []
 				for j in FINE:
@@ -252,6 +312,7 @@ func _build_ground() -> void:
 							var u := float(i + o.x) / FINE
 							var v := float(j + o.y) / FINE
 							var p: Vector3 = a + (b - a) * u + (c - a) * v if u + v <= 1.0 else d + (c - d) * (1.0 - u) + (b - d) * (1.0 - v)
+							p.y += _swell(p.x, p.z) - _tri(_h, p.x, p.z) + _tri(_base, p.x, p.z)
 							q.append(_pressed(p))
 						tris.append_array([q[0], q[1], q[2], q[1], q[3], q[2]])
 			for p: Vector3 in tris:
@@ -263,7 +324,16 @@ func _build_ground() -> void:
 				faces.append(p)
 	st.generate_normals()
 	_ground_mi = MeshInstance3D.new()
-	_ground_mi.mesh = st.commit()
+	var mesh := st.commit()
+	if not soft[3].is_empty():
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = soft[0]
+		arr[Mesh.ARRAY_NORMAL] = soft[1]
+		arr[Mesh.ARRAY_COLOR] = soft[2]
+		arr[Mesh.ARRAY_INDEX] = soft[3]
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	_ground_mi.mesh = mesh
 	_ground_mi.material_override = _ground_mat
 	add_child(_ground_mi)
 	_ground_body = StaticBody3D.new()
@@ -273,6 +343,26 @@ func _build_ground() -> void:
 	cs.shape = shape
 	_ground_body.add_child(cs)
 	add_child(_ground_body)
+
+
+## One cell of the swelling earth: 4 x 4 pieces, softly lit.
+func _earth_cell(ix: int, iz: int, soft: Array, faces: PackedVector3Array) -> void:
+	var first: int = soft[0].size()
+	for j in 5:
+		for i in 5:
+			var x := ix * CELL - HALF + i
+			var z := iz * CELL - HALF + j
+			var y := get_height(x, z)
+			soft[0].append(Vector3(x, y, z))
+			soft[1].append(Vector3(get_height(x - 1.0, z) - get_height(x + 1.0, z), 2.0, get_height(x, z - 1.0) - get_height(x, z + 1.0)).normalized())
+			var shade := 0.88 + 0.12 * _noise.get_noise_2d(x * 2.0, z * 2.0 + y * 4.0)
+			soft[2].append(Color(shade, shade, shade))
+	for j in 4:
+		for i in 4:
+			var a := first + j * 5 + i
+			for k: int in [a, a + 1, a + 5, a + 1, a + 6, a + 5]:
+				soft[3].append(k)
+				faces.append(soft[0][k])
 
 
 ## The mesh of a downloaded model: the biggest piece in it.

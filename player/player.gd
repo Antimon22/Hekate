@@ -187,7 +187,7 @@ func _held(action: StringName) -> bool:
 func _physics_process(delta: float) -> void:
 	var input := Vector2.ZERO if Net.typing \
 		else Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-	var wish := Basis(Vector3.UP, rig.yaw) * Vector3(input.x, 0.0, input.y)
+	var wish := Basis(Vector3.UP, rig.walk_yaw(input)) * Vector3(input.x, 0.0, input.y)
 	if form: # it moves by itself
 		form.drive(delta, wish, _held("sprint"), _held("crouch"))
 		return

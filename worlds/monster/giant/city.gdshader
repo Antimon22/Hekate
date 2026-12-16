@@ -149,5 +149,9 @@ void fragment() {
 	AO_LIGHT_AFFECT = 0.4;
 	ROUGHNESS = clamp(rough, 0.05, 1.0);
 	METALLIC = metal * (1.0 - m) * smoothstep(0.75, 0.45, arh.g);
-	SPECULAR = mix(0.45, 0.2, m);
+	// What leans down sees the ground, not the sky: no bright rims there.
+	float below = smoothstep(0.05, 0.55, -n.y);
+	SPECULAR = mix(0.45, 0.2, m) * (1.0 - below);
+	AO *= 1.0 - 0.6 * below;
+	AO_LIGHT_AFFECT = mix(0.4, 0.8, below);
 }

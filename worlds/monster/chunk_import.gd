@@ -16,9 +16,19 @@ const KEEP := ["Kanaele", "Stege_Kanaele"]
 ## material -> [picture, size against the old square].
 const LEAVES := {"Laub": ["leaf_ivy", 2.1], "Moosblatt": ["leaf_moss", 1.9]}
 
+## Stones get truly rounded, worn edges and an uneven face:
+## material -> [radius (m), steps of the curve, how deep the dents are (m)].
+const ROUND := {"pflaster": [0.11, 3, 0.055], "stein1": [0.13, 1, 0.11], "stein2": [0.13, 1, 0.11], "stein3": [0.12, 1, 0.1],
+	"holz": [0.05, 1, 0.05], "dunkel": [0.05, 1, 0.05], "dach": [0.04, 1, 0.04], "dach2": [0.04, 1, 0.04]}
+## Nothing was nailed on quite straight: material -> [turned (degrees), shifted (m), bent (m)].
+const CROOKED := {"holz": [1.6, 0.02, 0.16], "dunkel": [1.6, 0.02, 0.16], "dach": [6.0, 0.045, 0.09], "dach2": [6.0, 0.045, 0.09]}
+## Walls one walks right past: a finer curve.
+const FINE := ["Stege_Mauern", "Pfeiler", "Bruecken"]
+
 const CUSTOM_FLAGS := Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
 
 var _leaf_mats := {}
+var _dents := FastNoiseLite.new()
 
 
 func _post_import(scene: Node) -> Object:
@@ -48,6 +58,7 @@ func _mark_blocks(mi: MeshInstance3D) -> void:
 	var out := ImporterMesh.new()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(str(mi.name))
+	var plaster := _plaster(mesh)
 	for s in mesh.get_surface_count():
 		var arr := mesh.surface_get_arrays(s)
 		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
@@ -60,9 +71,17 @@ func _mark_blocks(mi: MeshInstance3D) -> void:
 		var nc := PackedColorArray()
 		var c0 := PackedFloat32Array()
 		var ni := PackedInt32Array()
+		var mat := mesh.surface_get_material(s)
+		var round_: Array = ROUND.get(mat.resource_name if mat else "", [])
+		var crooked: Array = CROOKED.get(mat.resource_name if mat else "", [])
 		var t := 0
 		while t < idx.size():
 			var sides: Array = _sides(v, idx, t)
+			var flats: Array[Vector3] = []
+			if not sides.is_empty() and not crooked.is_empty():
+				flats = _against(v, idx, t, plaster)
+				_shift_block(v, idx, t, crooked, flats, rng)
+				sides = _sides(v, idx, t)
 			var id := Color(rng.randf(), rng.randf(), 1.0)
 			if sides.is_empty(): # not a block: one triangle, without edges
 				var a := v[idx[t]]
@@ -84,6 +103,13 @@ func _mark_blocks(mi: MeshInstance3D) -> void:
 			for side: Array in sides:
 				thin = minf(thin, minf(side[3], side[4]))
 			id.b = clampf(thin, 0.0, 1.0)
+			if not round_.is_empty():
+				var steps: int = round_[1]
+				if steps < 2 and FINE.any(func(k: String) -> bool: return str(mi.name).begins_with(k)):
+					steps = 2
+				if _round_block(v, idx, t, sides, round_[0], thin, steps, round_[2], crooked[2] if not crooked.is_empty() else 0.0, flats, id, nv, nn, nt, nu, nc, c0, ni):
+					t += 36
+					continue
 			for f in 6:
 				var side: Array = sides[f] # [corner of each of the 6 entries, normal, along, half, half, sign]
 				var first := nv.size()
@@ -114,6 +140,200 @@ func _mark_blocks(mi: MeshInstance3D) -> void:
 	if not KEEP.any(func(k: String) -> bool: return str(mi.name).begins_with(k)):
 		out.generate_lods(60.0, 25.0, [])
 	mi.mesh = out.get_mesh()
+
+
+## A worn block: every side is drawn as a grid that bends over its rims, half
+## way round to the next side. Every point is the nearest one of a smaller
+## block, pushed out by the radius, which differs from corner to corner; then
+## dents and bulges move it in or out. Both sides of an edge come to the same
+## points, as everything depends on the place alone.
+func _round_block(v: PackedVector3Array, idx: PackedInt32Array, t: int, sides: Array, radius: float, thin: float,
+		steps: int, deep: float, bent: float, flats: Array[Vector3], id: Color,
+		nv: PackedVector3Array, nn: PackedVector3Array, nt: PackedFloat32Array, nu: PackedVector2Array, nc: PackedColorArray,
+		c0: PackedFloat32Array, ni: PackedInt32Array) -> bool:
+	var corners: Array = []
+	for f in 6:
+		var c := {}
+		for k in 6:
+			c[sides[f][0][k]] = v[idx[t + f * 6 + k]]
+		if c.size() != 4:
+			return false
+		corners.append(c)
+	# How many points lie between the corners, for each of the three directions.
+	var axes: Array[Vector3] = [sides[0][2], (sides[0][1] as Vector3).cross(sides[0][2]), sides[0][1]]
+	var size := [sides[0][3], sides[0][4], 0.0]
+	for side: Array in sides:
+		if absf(axes[2].dot(side[2])) > 0.7:
+			size[2] = maxf(size[2], side[3])
+		elif absf(axes[2].dot((side[1] as Vector3).cross(side[2]))) > 0.7:
+			size[2] = maxf(size[2], side[4])
+	var between: Array[int] = []
+	for k in 3:
+		between.append(clampi(int(size[k] * (2.4 if steps > 1 else 1.4)), 0, 4))
+	deep = minf(deep, thin * 0.35)
+	var off := Vector3(id.r, id.g, id.r + id.g) * 50.0
+	for f in 6:
+		var side: Array = sides[f]
+		var c: Dictionary = corners[f]
+		var n: Vector3 = side[1]
+		var x: Vector3 = side[2]
+		var mid: Vector3 = (c[Vector2(-1, -1)] + c[Vector2(1, -1)] + c[Vector2(-1, 1)] + c[Vector2(1, 1)]) * 0.25
+		var y: Vector3 = ((c[Vector2(-1, 1)] - c[Vector2(-1, -1)]) + (c[Vector2(1, 1)] - c[Vector2(1, -1)])).normalized()
+		# The corners of the smaller block, and how round each one is.
+		var inner := {}
+		var out := {}
+		var round_ := {}
+		for key: Vector2 in c:
+			var p: Vector3 = c[key]
+			var ex: Vector3 = (p - c[Vector2(-key.x, key.y)]).normalized()
+			var ey: Vector3 = (p - c[Vector2(key.x, -key.y)]).normalized()
+			var luck := float(absi(hash(Vector3i((p * 100.0).round()))) % 1000) / 1000.0
+			var r := minf(radius * (0.6 + 0.8 * luck + (0.9 if luck > 0.85 else 0.0)), thin * 0.6)
+			round_[key] = r
+			inner[key] = p - (ex + ey + n) * r
+			out[key] = [ex, ey]
+		var lx := _rows(steps, between[_axis(axes, x)])
+		var ly := _rows(steps, between[_axis(axes, y)])
+		var first := nv.size()
+		for row: Vector2 in ly:
+			for col: Vector2 in lx:
+				var p := Vector3.ZERO
+				var ex := Vector3.ZERO
+				var ey := Vector3.ZERO
+				var r := 0.0
+				for key: Vector2 in c:
+					var w := (col.x if key.x > 0.0 else 1.0 - col.x) * (row.x if key.y > 0.0 else 1.0 - row.x)
+					if w > 0.0:
+						p += inner[key] * w
+						r += round_[key] * w
+						ex += out[key][0] * w * key.x
+						ey += out[key][1] * w * key.y
+				var dir := (n + ex * tan(col.y * PI * 0.25) + ey * tan(row.y * PI * 0.25)).normalized()
+				p += dir * r
+				var h := _dent(p + off)
+				# The light has to follow the dents.
+				var slope := Vector3(_dent(p + off + Vector3(0.08, 0, 0)) - h, _dent(p + off + Vector3(0, 0.08, 0)) - h,
+					_dent(p + off + Vector3(0, 0, 0.08)) - h) * deep / 0.08
+				p += _along(dir * h * deep, flats)
+				if bent > 0.0: # the whole beam swings a little
+					p += _along(Vector3(_dents.get_noise_3dv(p * 35.0 + off), _dents.get_noise_3dv(p * 35.0 - off),
+						_dents.get_noise_3dv(p * 35.0 + off * 3.0)) * bent, flats)
+				dir = (dir - (slope - dir * slope.dot(dir))).normalized()
+				nv.append(p)
+				nn.append(dir)
+				var along := (x - dir * x.dot(dir)).normalized()
+				nt.append_array([along.x, along.y, along.z, side[5]])
+				nu.append(Vector2.ZERO)
+				nc.append(id)
+				c0.append_array([(p - mid).dot(x), (p - mid).dot(y), side[3], side[4]])
+		var wide := lx.size()
+		var flip := x.cross(y).dot(n) > 0.0 # front faces run clockwise
+		for j in ly.size() - 1:
+			for i in wide - 1:
+				var a := first + j * wide + i
+				var quad := [a, a + wide, a + 1, a + 1, a + wide, a + wide + 1] if flip \
+					else [a, a + 1, a + wide, a + 1, a + wide + 1, a + wide]
+				for k: int in quad:
+					ni.append(k)
+	return true
+
+
+## The plastered walls of a house: [box, direction through the wall].
+func _plaster(mesh: ArrayMesh) -> Array:
+	var out: Array = []
+	for s in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(s)
+		if mat == null or mat.resource_name != "putz":
+			continue
+		var arr := mesh.surface_get_arrays(s)
+		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+		for t in range(0, idx.size() - 35, 36):
+			var sides := _sides(v, idx, t)
+			var best := 0.0
+			var through := Vector3.ZERO
+			for side: Array in sides: # the largest side looks through the wall
+				if side[3] * side[4] > best:
+					best = side[3] * side[4]
+					through = side[1]
+			if best > 0.0:
+				out.append([_block_box(v, idx, t), through])
+	return out
+
+
+func _block_box(v: PackedVector3Array, idx: PackedInt32Array, t: int) -> AABB:
+	var box := AABB(v[idx[t]], Vector3.ZERO)
+	for k in 36:
+		box = box.expand(v[idx[t + k]])
+	return box
+
+
+## The directions through the walls this beam sits in: it may not move along
+## them, or it would sink into the plaster.
+func _against(v: PackedVector3Array, idx: PackedInt32Array, t: int, plaster: Array) -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	var box := _block_box(v, idx, t).grow(0.12)
+	for wall: Array in plaster:
+		if box.intersects(wall[0]) and not out.any(func(d: Vector3) -> bool: return absf(d.dot(wall[1])) > 0.7):
+			out.append(wall[1])
+	return out
+
+
+func _along(move: Vector3, flats: Array[Vector3]) -> Vector3:
+	for d in flats:
+		move -= d * move.dot(d)
+	return move
+
+
+## Turns and shifts one block a little about its middle.
+func _shift_block(v: PackedVector3Array, idx: PackedInt32Array, t: int, crooked: Array, flats: Array[Vector3],
+		rng: RandomNumberGenerator) -> void:
+	var own := {}
+	var mid := Vector3.ZERO
+	for k in 36:
+		own[idx[t + k]] = true
+		mid += v[idx[t + k]] / 36.0
+	var reach := 0.0
+	for i: int in own:
+		reach = maxf(reach, v[i].distance_to(mid))
+	# A long beam's end must not wander off: 9 cm at the most.
+	var angle := minf(deg_to_rad(crooked[0]), 0.09 / maxf(reach, 0.01))
+	var axis := Vector3(rng.randfn(), rng.randfn(), rng.randfn()).normalized()
+	if flats.size() == 1:
+		axis = flats[0]
+	elif flats.size() > 1:
+		angle = 0.0
+	var turn := Basis(axis, rng.randf_range(-angle, angle))
+	var by := Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * float(crooked[1])
+	by = _along(by, flats)
+	for i: int in own:
+		v[i] = mid + turn * (v[i] - mid) + by
+
+
+func _axis(axes: Array[Vector3], d: Vector3) -> int:
+	var best := 0
+	for k in 3:
+		if absf(axes[k].dot(d)) > absf(axes[best].dot(d)):
+			best = k
+	return best
+
+
+## The points along one direction of a side: [place 0..1 between the corners,
+## tilt -1..1 over the rims].
+func _rows(steps: int, between: int) -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	for k in steps + 1:
+		out.append(Vector2(0.0, float(k) / steps - 1.0))
+	for k in between:
+		out.append(Vector2(float(k + 1) / (between + 1), 0.0))
+	for k in steps + 1:
+		out.append(Vector2(1.0, float(k) / steps))
+	return out
+
+
+## -1 (a deep dent) .. 0.45 (a bulge)
+func _dent(p: Vector3) -> float:
+	return clampf(_dents.get_noise_3dv(p * 70.0) * 1.5 - 0.2 + 0.5 * _dents.get_noise_3dv(p * 210.0), -1.0, 0.45)
 
 
 ## The six sides of the block that starts at index t, or nothing if it is none.

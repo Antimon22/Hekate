@@ -124,7 +124,7 @@ func _climb_step(delta: float) -> void:
 	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	if input.length() < 0.1:
 		return
-	var dir := Basis(Vector3.UP, player.rig.yaw) * Vector3(input.x, 0.0, input.y).normalized()
+	var dir := Basis(Vector3.UP, player.rig.walk_yaw(input)) * Vector3(input.x, 0.0, input.y).normalized()
 	var side := dir.cross(Vector3.UP)
 	var feet := player.global_position.y
 	var space := get_world_3d().direct_space_state

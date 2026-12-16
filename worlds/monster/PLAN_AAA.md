@@ -62,6 +62,11 @@ Aufwand ist grob geschätzt in Arbeitssitzungen.
 - `chunk_import.gd` (`_mark_blocks`) markiert beim Import jede Blockseite der Stadt: CUSTOM0 = Lage auf der Seite
   und halbe Größe in Metern, TANGENT = längere Kante, COLOR = zwei Zufallszahlen und Dicke. Deshalb nach Änderungen
   (und einmal nach dem Holen dieses Stands) neu importieren; Godot macht das beim Öffnen des Projekts selbst.
+- `ROUND` in `chunk_import.gd`: Stufen und Mauersteine bekommen beim Import runde, verschieden stark abgestossene Ecken, Beulen und Dellen (Radius, Feinheit, Tiefe); nur das Bild, nicht die Kollision.
+- `CROOKED` in `chunk_import.gd`: Balken und Dachziegel sind leicht verdreht, verschoben und verbogen. Balken an Putzwänden
+  bewegen sich nur entlang der Wand (`_against`), sonst versinken sie darin.
+- `mountain/earth.png` (1 m pro Pixel, 1 cm pro Stufe): die Erde wölbt sich und steigt an jedem Pfeiler und jeder Treppe
+  bis über die Unterkante. Gebacken mit `erde.py` (bei Tobias: `E:\MonsterFabrik\city_aaa\erde\`) aus `stadt.glb`.
 - `giant/city.gdshader`: jeder Block sein eigenes Stück Textur, Tiefe nahe am Auge (Parallax bis 16 m), gerundete und
   abgestoßene Kanten, Fugen, Schmutzstreifen, nasse Stellen, Moos. Werte je Material: `CITY_MATS` in `gefesselter_gott.gd`.
 - `_arh`-Texturen = Verschattung, Rauheit, Höhe in einem Bild. `giant/tex/rauschen.png` = vier Sorten Rauschen für alle Shader.

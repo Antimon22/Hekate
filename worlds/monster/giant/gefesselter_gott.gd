@@ -16,10 +16,10 @@ const VC_MATS := ["Moosblatt", "Laub", "Ranke", "Ader", "Kopfmoos", "Haar", "Fla
 ## The city's materials as scans (tex/stadt/, Poly Haven, CC0), city.gdshader:
 ## material -> [texture, what differs from CITY_BASE]
 const CITY_MATS := {
-	"stein1": ["rock_boulder_dry", {"tile": 2.6, "tint": Color(0.5, 0.485, 0.46), "grey": 0.65}],
-	"stein2": ["worn_rock_natural_01", {"tile": 2.2, "tint": Color(0.52, 0.5, 0.47), "grey": 0.75}],
-	"stein3": ["mossy_rock", {"tile": 2.8, "tint": Color(0.85, 0.82, 0.78), "grey": 0.3}],
-	"pflaster": ["worn_rock_natural_01", {"tile": 2.0, "tint": Color(0.56, 0.525, 0.48), "grey": 0.65, "moss_amount": 0.55, "relief": 0.025}],
+	"stein1": ["rock_boulder_dry", {"tile": 2.6, "tint": Color(0.5, 0.485, 0.46), "grey": 0.65, "edge": 0.045}],
+	"stein2": ["worn_rock_natural_01", {"tile": 2.2, "tint": Color(0.52, 0.5, 0.47), "grey": 0.75, "edge": 0.045}],
+	"stein3": ["mossy_rock", {"tile": 2.8, "tint": Color(0.85, 0.82, 0.78), "grey": 0.3, "edge": 0.045}],
+	"pflaster": ["worn_rock_natural_01", {"tile": 2.0, "tint": Color(0.56, 0.525, 0.48), "grey": 0.65, "moss_amount": 0.55, "relief": 0.025, "edge": 0.035}],
 	"moos": ["mossy_rock", {"tile": 1.5, "tint": Color(0.5, 0.5, 0.42), "moss_amount": 2.4, "edge": 0.2, "relief": 0.0}],
 	"putz": ["damaged_plaster", {"tile": 3.0, "tint": Color(0.8, 0.74, 0.64), "turn": false, "variation": 0.12, "moss_amount": 0.3, "relief": 0.02, "edge": 0.03}],
 	"holz": ["weathered_brown_planks", {"tile": 2.6, "tint": Color(0.86, 0.76, 0.66), "turn": false, "moss_amount": 0.45, "relief": 0.018, "edge": 0.035}],
