@@ -1,6 +1,6 @@
 # Plan: City of Life soll aussehen wie die 10 KI-Bilder
 
-Stand 14.12.2026. Schritte 0 bis 3 umgesetzt, ab Schritt 4 offen.
+Stand 16.12.2026. Schritte 0 bis 4, 6 und 7 umgesetzt. Schritt 5 nur per Shader (Kanten, Fugen, Tiefe); neue Formen sind offen.
 
 ## Vor jeder Sitzung
 1. Zielbilder ansehen. Sie liegen nur in `E:\Downloads\Downloads.zip` (`01..10_*.jpg`, Vergleich alt/neu
@@ -53,25 +53,26 @@ Aufwand ist grob geschätzt in Arbeitssitzungen.
 | 1 | Licht und Farbe: Sonne, Umgebungslicht dunkler, weniger Dunst oben, Bodennebel, Farbkorrektur, Himmel mit Abendwolken | `look.gd`, `post/grade.gdshader`, `sky/morning.gdshader` | alle | 1 | fertig |
 | 2 | Wolkenmeer plastisch, Klippen zerklüfteter mit Moos oben | `mountain/` | 03-08 | 1-2 | fertig: `clouds.gdshader` (Wolkenberge per Parallax mit Eigenschatten), Klippen grau, senkrecht gestreckt, Moos an Kanten und Simsen, Wände seitlich zerklüfteter |
 | 3 | Materialien: 2k-PBR (Poly Haven, CC0) für Stein, Holz, Dachziegel, Rost; Moos per Shader auf Oberseiten und in Ritzen | `giant/city.gdshader`, `CITY_MATS` in `giant/gefesselter_gott.gd`, Texturen in `giant/tex/stadt/` | alle | 2 | fertig (siehe unten) |
-| 4 | Bewuchs: Gras auf Boden und Felsen, hängender Efeu, Büsche, Moospolster (MultiMesh mit Sichtweite) | `plants/` | 01, 04-10 | 2 | |
-| 5 | Stadt-Formen in Blender: unregelmäßige Steine mit Fasen, Dachschindeln, Balken, Fensterrahmen, Geländer, Bretterstege. Wege, Kanäle, Treppenhöhen unverändert | `city2.py` (liegt bei Tobias unter `E:\MonsterFabrik\Gefesselter_Gott\skripte\`, hier nicht vorhanden) -> `giant/model/stadt.glb` | 01-05, 09, 10 | 3-4 | |
-| 6 | Riese: Haut mit mehr Relief, nasse Innereien und Stumpf, Ketten rostig mit Glanz | `giant/detail.gdshader`, Texturen | 05-08, 10 | 2 | |
-| 7 | Feinschliff: richtige Fackelflammen mit Licht, Blut glänzender, Leistung, Abschlussvergleich | alles | alle | 1-2 | |
+| 4 | Bewuchs: Gras auf Boden und Felsen, hängender Efeu, Büsche, Moospolster (MultiMesh mit Sichtweite) | `plants/`, `mountain/` | 01, 04-10 | 2 | fertig: Gras, Dickichte, Nebel in den Schluchten. Offen: hängender Efeu an den Pfeilern |
+| 5 | Stadt-Formen in Blender: unregelmäßige Steine mit Fasen, Dachschindeln, Balken, Fensterrahmen, Geländer, Bretterstege. Wege, Kanäle, Treppenhöhen unverändert | `city2.py` (liegt bei Tobias unter `E:\MonsterFabrik\Gefesselter_Gott\skripte\`, hier nicht vorhanden) -> `giant/model/stadt.glb` | 01-05, 09, 10 | 3-4 | teilweise: Fasen, Fugen und abgestoßene Kanten im Shader. Fensterrahmen, Geländer, unregelmäßige Steine offen |
+| 6 | Riese: Haut mit mehr Relief, nasse Innereien und Stumpf, Ketten rostig mit Glanz | `giant/detail.gdshader`, Texturen | 05-08, 10 | 2 | fertig (`detail`, `detail_vc`, `flesh`, `rust`) |
+| 7 | Feinschliff: richtige Fackelflammen mit Licht, Blut glänzender, Leistung, Abschlussvergleich | alles | alle | 1-2 | fertig: `fire/`, Blutstrahl, SDFGI |
 
-## Schritt 3 im Einzelnen (wie es gebaut ist)
-- Die Materialien der Stadt (`stadt.glb`) werden beim Laden ersetzt, nicht beim Import: `chunk_import.gd`
-  bleibt unverändert, also ist kein Neu-Import der .glb nötig.
-- `CITY_MATS` in `gefesselter_gott.gd`: Material -> [Textur, Kachelgröße, entlang UV?, Tönung, Moos, Metall].
-  Stein (`stein1-3`: `rock_surface`, `old_sandstone_02`), Putz (`damaged_plaster`) und Eisen (`rust_coarse_01`)
-  liegen in Weltkoordinaten von drei Seiten auf (Meter pro Kachel). Holz (`weathered_brown_planks`) und Dächer
-  (`clay_roof_tiles_02`, `roof_slates_03`) folgen den UVs, weil sie eine Richtung haben (UV-Maß der Stadt:
-  Stein ~0,23, Holz ~0,31, Dach ~0,4 UV pro Meter).
-- `city.gdshader`: jeder Block etwas anderer Ton, Fugen dunkler (AO des Scans), Moos auf Oberseiten, in
-  Mulden und in Streifen an den Seiten (Wertrauschen im Shader), olivgrün.
-- `moos`-Flächen der Stadt dunkler (vorher Rasengrün).
-- Mauertexturen mit vielen kleinen Steinen (`rock_wall_10`, `castle_wall_slates`) wurden verworfen:
-  jeder Block im Modell ist schon ein Stein, darauf wirken sie unruhig.
-- Neue Texturen nach dem Hinzufügen einmal importieren: `--headless --path . --import`.
+## Wie es gebaut ist (Schritte 3 bis 7)
+- `chunk_import.gd` (`_mark_blocks`) markiert beim Import jede Blockseite der Stadt: CUSTOM0 = Lage auf der Seite
+  und halbe Größe in Metern, TANGENT = längere Kante, COLOR = zwei Zufallszahlen und Dicke. Deshalb nach Änderungen
+  (und einmal nach dem Holen dieses Stands) neu importieren; Godot macht das beim Öffnen des Projekts selbst.
+- `giant/city.gdshader`: jeder Block sein eigenes Stück Textur, Tiefe nahe am Auge (Parallax bis 16 m), gerundete und
+  abgestoßene Kanten, Fugen, Schmutzstreifen, nasse Stellen, Moos. Werte je Material: `CITY_MATS` in `gefesselter_gott.gd`.
+- `_arh`-Texturen = Verschattung, Rauheit, Höhe in einem Bild. `giant/tex/rauschen.png` = vier Sorten Rauschen für alle Shader.
+- `giant/rust.gdshader` Ketten, `flesh.gdshader` Innereien und Stumpf, `detail.gdshader` Haut, `detail_vc.gdshader` Schuppen.
+- `plants/meadow.gd`: je Pflanzenart eine MultiMesh-Kachel, rund um die Kamera wiederholt. Der Shader liest Höhe und
+  Wuchs aus der Bodenkarte. **Nie außerhalb der Karte lesen** (`ground_at` prüft das): ohne die Prüfung hängte sich
+  der Grafiktreiber gelegentlich auf (nvlddmkm 153).
+- `fire/torches.gd`: ersetzt die Papierflammen des Modells durch brennende samt flackerndem Licht (bis 70 m).
+- `look.gd`: Himmel als Umgebungslicht, dazu SDFGI (Licht, das von besonnten Wänden in den Schatten zurückfällt).
+- Gemessen auf der RTX 4070, 1080p: langsamste Ansicht 09_ivy 80 FPS / 12,1 ms (vorher 71 FPS); Grenze 60 FPS.
+- Treppentest 42 von 50 und Leitertest 26 von 27: gleich wie vor den Änderungen.
 
 ## Pro Bild: worauf achten
 | Bild | Kern | Schritte |

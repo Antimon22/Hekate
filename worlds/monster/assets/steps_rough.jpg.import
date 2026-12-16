@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dti8fwmwc4syj"
-path.s3tc="res://.godot/imported/steps_rough.jpg-45e8660eb735954d02a6787fc8d29d53.s3tc.ctex"
+path.bptc="res://.godot/imported/steps_rough.jpg-45e8660eb735954d02a6787fc8d29d53.bptc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -12,17 +12,17 @@ metadata={
 [deps]
 
 source_file="res://worlds/monster/assets/steps_rough.jpg"
-dest_files=["res://.godot/imported/steps_rough.jpg-45e8660eb735954d02a6787fc8d29d53.s3tc.ctex"]
+dest_files=["res://.godot/imported/steps_rough.jpg-45e8660eb735954d02a6787fc8d29d53.bptc.ctex"]
 
 [params]
 
 compress/mode=2
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
-compress/normal_map=0
+compress/normal_map=2
 compress/channel_pack=0
 mipmaps/generate=true
 mipmaps/limit=-1

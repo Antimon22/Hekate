@@ -44,6 +44,11 @@ void fragment() {
 		+ 0.5 * vec2(texture(noise, b + vec2(e, 0.0)).r - texture(noise, b).r, texture(noise, b + vec2(0.0, e)).r - texture(noise, b).r);
 	vec3 col = mix(deep, bright, smoothstep(0.32, 0.74, h));
 	if (fall > 0.5) {
+		// Drawn out long by the fall; far off one dark, wet strand.
+		float s = texture(noise, vec2(UV.x * 0.6, (UV.y - t) * 0.05)).r;
+		float far_ = smoothstep(6.0, 30.0, length(VERTEX));
+		col = mix(deep, bright, 0.12 + 0.55 * smoothstep(0.35, 0.7, mix(h * 0.35 + s * 0.65, s, far_)));
+		g *= 1.0 - far_;
 		NORMAL_MAP = vec3(0.5 - g.x * 2.6, 0.5 - g.y * 2.6, 1.0);
 	} else {
 		float side = abs(UV.x * 2.0 - 1.0);

@@ -2,26 +2,10 @@ shader_type sky;
 // Late low sun: deep blue above, gold along the horizon, the sun with its
 // halo and heaps of soft cloud, gold toward the sun.
 
-float hash(vec2 p) {
-	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
-
-float noise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-}
+uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 
 float fbm(vec2 p) {
-	float v = 0.0;
-	float a = 0.5;
-	for (int i = 0; i < 5; i++) {
-		v += noise(p) * a;
-		p = p * 2.07 + vec2(1.7, 9.2);
-		a *= 0.5;
-	}
-	return v;
+	return textureLod(noise_tex, p * 0.055, 0.0).r * 0.74 + textureLod(noise_tex, p * 0.2 + 0.4, 0.0).r * 0.18 + textureLod(noise_tex, p * 0.5, 0.0).g * 0.08;
 }
 
 void sky() {
@@ -38,7 +22,7 @@ void sky() {
 		// them (the side toward it, and all of them near it).
 		vec2 p = d.xz / (d.y + 0.1) * 1.2 + vec2(TIME * 0.004, 0.0);
 		float f = fbm(p);
-		float c = smoothstep(0.4, 0.62, f) * smoothstep(0.005, 0.12, d.y);
+		float c = smoothstep(0.44, 0.66, f) * smoothstep(0.005, 0.12, d.y);
 		vec2 to_sun = normalize(sun.xz + vec2(1e-4)) * 0.08;
 		float lit_side = clamp((f - fbm(p + to_sun)) * 6.0 + 0.35, 0.0, 1.0);
 		vec3 body = mix(vec3(0.42, 0.42, 0.5), vec3(0.7, 0.55, 0.5), pow(toward, 2.0));
@@ -49,5 +33,5 @@ void sky() {
 	col += vec3(1.0, 0.9, 0.7) * smoothstep(0.99975, 0.99988, dot(d, sun)) * 14.0;
 	// Below the horizon: the haze over the sea of cloud.
 	col = mix(col, vec3(0.62, 0.55, 0.54), smoothstep(0.0, -0.12, d.y));
-	COLOR = col;
+	COLOR = col * 0.72;
 }

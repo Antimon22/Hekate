@@ -16,8 +16,9 @@ const KEEP := ["Kanaele", "Stege_Kanaele"]
 ## material -> [picture, size against the old square].
 const LEAVES := {"Laub": ["leaf_ivy", 2.1], "Moosblatt": ["leaf_moss", 1.9]}
 
+const CUSTOM_FLAGS := Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+
 var _leaf_mats := {}
-var _steps_mat: StandardMaterial3D
 
 
 func _post_import(scene: Node) -> Object:
@@ -28,8 +29,144 @@ func _post_import(scene: Node) -> Object:
 	_square_and_clear(list)
 	for mi: MeshInstance3D in list:
 		_leafify(mi)
+		if scene.name == "stadt":
+			_mark_blocks(mi)
 		_chunk(mi, scene)
 	return scene
+
+
+## The city is built of some 45000 blocks: stones, beams, tiles, each 12
+## triangles. Here every side of every block learns where on it you are, so
+## city.gdshader can round and wear its edges and give each its own piece of
+## the texture: CUSTOM0 = metres from the middle of the side (along its longer
+## edge, along the shorter) and half its size; tangent = along the longer edge;
+## COLOR = two random numbers of the block, its thickness (m / 2).
+func _mark_blocks(mi: MeshInstance3D) -> void:
+	var mesh := mi.mesh as ArrayMesh
+	if mesh == null:
+		return
+	var out := ImporterMesh.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(str(mi.name))
+	for s in mesh.get_surface_count():
+		var arr := mesh.surface_get_arrays(s)
+		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV] if arr[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+		var nv := PackedVector3Array()
+		var nn := PackedVector3Array()
+		var nt := PackedFloat32Array()
+		var nu := PackedVector2Array()
+		var nc := PackedColorArray()
+		var c0 := PackedFloat32Array()
+		var ni := PackedInt32Array()
+		var t := 0
+		while t < idx.size():
+			var sides: Array = _sides(v, idx, t)
+			var id := Color(rng.randf(), rng.randf(), 1.0)
+			if sides.is_empty(): # not a block: one triangle, without edges
+				var a := v[idx[t]]
+				var n := (v[idx[t + 2]] - a).cross(v[idx[t + 1]] - a).normalized()
+				var x := n.cross(Vector3.UP if absf(n.y) < 0.8 else Vector3.RIGHT).normalized()
+				var y := n.cross(x)
+				for k in 3:
+					var p := v[idx[t + k]]
+					ni.append(nv.size())
+					nv.append(p)
+					nn.append(n)
+					nt.append_array([x.x, x.y, x.z, 1.0])
+					nu.append(uv[idx[t + k]] if not uv.is_empty() else Vector2.ZERO)
+					nc.append(Color(0.5, 0.5, 1.0))
+					c0.append_array([p.dot(x), p.dot(y), 1000.0, 1000.0])
+				t += 3
+				continue
+			var thin := 100.0
+			for side: Array in sides:
+				thin = minf(thin, minf(side[3], side[4]))
+			id.b = clampf(thin, 0.0, 1.0)
+			for f in 6:
+				var side: Array = sides[f] # [corner of each of the 6 entries, normal, along, half, half, sign]
+				var first := nv.size()
+				var place := {}
+				for k in 6:
+					var i := idx[t + f * 6 + k]
+					var at: Vector2 = side[0][k]
+					if not place.has(at):
+						place[at] = first + place.size()
+						nv.append(v[i])
+						nn.append(side[1])
+						nt.append_array([side[2].x, side[2].y, side[2].z, side[5]])
+						nu.append(uv[i] if not uv.is_empty() else Vector2.ZERO)
+						nc.append(id)
+						c0.append_array([at.x * side[3], at.y * side[4], side[3], side[4]])
+					ni.append(place[at])
+			t += 36
+		var a2 := []
+		a2.resize(Mesh.ARRAY_MAX)
+		a2[Mesh.ARRAY_VERTEX] = nv
+		a2[Mesh.ARRAY_NORMAL] = nn
+		a2[Mesh.ARRAY_TANGENT] = nt
+		a2[Mesh.ARRAY_TEX_UV] = nu
+		a2[Mesh.ARRAY_COLOR] = nc
+		a2[Mesh.ARRAY_CUSTOM0] = c0
+		a2[Mesh.ARRAY_INDEX] = ni
+		out.add_surface(Mesh.PRIMITIVE_TRIANGLES, a2, [], {}, mesh.surface_get_material(s), mesh.surface_get_name(s), CUSTOM_FLAGS)
+	if not KEEP.any(func(k: String) -> bool: return str(mi.name).begins_with(k)):
+		out.generate_lods(60.0, 25.0, [])
+	mi.mesh = out.get_mesh()
+
+
+## The six sides of the block that starts at index t, or nothing if it is none.
+func _sides(v: PackedVector3Array, idx: PackedInt32Array, t: int) -> Array:
+	if t + 36 > idx.size():
+		return []
+	var out: Array = []
+	var mid := Vector3.ZERO
+	for k in 36:
+		mid += v[idx[t + k]] / 36.0
+	for f in 6:
+		var q: Array[Vector3] = []
+		for k in 6:
+			q.append(v[idx[t + f * 6 + k]])
+		# The two triangles share two corners; the others lie across from each other.
+		var shared: Array[int] = []
+		var lone := -1
+		for a in 3:
+			var twin := false
+			for b in range(3, 6):
+				twin = twin or q[a].distance_squared_to(q[b]) < 1e-8
+			if twin:
+				shared.append(a)
+			else:
+				lone = a
+		if shared.size() != 2 or lone < 0:
+			return []
+		var p := q[lone]
+		var e1 := q[shared[0]] - p
+		var e2 := q[shared[1]] - p
+		if e1.length() < e2.length():
+			var swap := e1
+			e1 = e2
+			e2 = swap
+		var far := p
+		for b in range(3, 6):
+			if q[b].distance_squared_to(q[shared[0]]) > 1e-8 and q[b].distance_squared_to(q[shared[1]]) > 1e-8:
+				far = q[b]
+		# Average the opposite edges: the blocks are a little crooked.
+		var along := (e1 + (far - p - e2)) * 0.5
+		var across := (e2 + (far - p - e1)) * 0.5
+		if along.length() < 0.001 or across.length() < 0.001:
+			return []
+		var n := along.cross(across).normalized()
+		if n.dot((p + far) * 0.5 - mid) < 0.0:
+			n = -n
+		var corner: Array = []
+		for k in 6:
+			var d := q[k] - (p + far) * 0.5
+			corner.append(Vector2(1.0 if d.dot(along) > 0.0 else -1.0, 1.0 if (d - along * d.dot(along) / along.length_squared()).dot(across) > 0.0 else -1.0))
+		out.append([corner, n, along.normalized(), along.length() * 0.5, across.length() * 0.5,
+			1.0 if n.cross(along).dot(across) > 0.0 else -1.0])
+	return out
 
 
 ## The paving and stairs of the city were built of crooked blocks. Here every
@@ -150,7 +287,7 @@ func _rework(mi: MeshInstance3D, floor_: Dictionary, is_way: bool) -> int:
 		if square:
 			st.generate_tangents()
 		out = st.commit(out)
-		out.surface_set_material(out.get_surface_count() - 1, _steps_material() if square else mat)
+		out.surface_set_material(out.get_surface_count() - 1, mat)
 		out.surface_set_name(out.get_surface_count() - 1, mesh.surface_get_name(s))
 	mi.mesh = out
 	if not gone.is_empty():
@@ -230,19 +367,6 @@ func _add_square(st: SurfaceTool, v: PackedVector3Array, idx: PackedInt32Array, 
 				st.set_normal(n)
 				st.set_uv(Vector2(p.dot(x), p.dot(z)) / 3.0 if absf(n.y) > 0.5 else Vector2(p.dot(x) + p.dot(z), p.y) / 3.0)
 				st.add_vertex(p)
-
-
-func _steps_material() -> StandardMaterial3D:
-	if _steps_mat == null:
-		var dir := "res://worlds/monster/assets/steps_"
-		_steps_mat = StandardMaterial3D.new()
-		_steps_mat.resource_name = "Stufen"
-		_steps_mat.albedo_texture = load(dir + "albedo.jpg")
-		_steps_mat.albedo_color = Color(1.05, 1.0, 0.94)
-		_steps_mat.normal_enabled = true
-		_steps_mat.normal_texture = load(dir + "normal.jpg")
-		_steps_mat.roughness_texture = load(dir + "rough.jpg")
-	return _steps_mat
 
 
 ## Every square of a leaf material (two triangles, four corners) is rebuilt as a
@@ -398,10 +522,18 @@ func _chunk(mi: MeshInstance3D, scene: Node) -> void:
 					for k in 4:
 						tan[n * 4 + k] = from[used[n] * 4 + k]
 				part[Mesh.ARRAY_TANGENT] = tan
+			var flags := 0
+			if arr[Mesh.ARRAY_CUSTOM0] != null:
+				var from0: PackedFloat32Array = arr[Mesh.ARRAY_CUSTOM0]
+				var c0 := PackedFloat32Array()
+				for n in used:
+					c0.append_array(from0.slice(n * 4, n * 4 + 4))
+				part[Mesh.ARRAY_CUSTOM0] = c0
+				flags = CUSTOM_FLAGS
 			if not cells.has(key):
 				cells[key] = ImporterMesh.new()
 			(cells[key] as ImporterMesh).add_surface(Mesh.PRIMITIVE_TRIANGLES, part, [], {},
-				mesh.surface_get_material(s), mesh.surface_get_name(s))
+				mesh.surface_get_material(s), mesh.surface_get_name(s), flags)
 	for key: Vector2i in cells:
 		var im: ImporterMesh = cells[key]
 		im.generate_lods(60.0, 25.0, [])

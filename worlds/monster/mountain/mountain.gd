@@ -22,6 +22,7 @@ var _rng := RandomNumberGenerator.new()
 var _ground_mi: MeshInstance3D
 var _ground_body: StaticBody3D
 var _ground_mat: Material
+var _meadow: Node3D
 var _hollows: Array = [] ## [centre (y = level of the ground), radius]
 
 
@@ -36,6 +37,11 @@ func _ready() -> void:
 	_build_ground()
 	_build_boulders()
 	_build_clouds()
+	_build_mist()
+	_meadow = preload("res://worlds/monster/plants/meadow.gd").new()
+	_meadow.name = "Meadow"
+	_meadow.mountain = self
+	add_child(_meadow)
 
 
 ## Is this the body of the mountain's ground (blood asks, to dig there)?
@@ -52,6 +58,33 @@ func wobble(angle: float, at: Vector3) -> float:
 func dig(hollows: Array) -> void:
 	_hollows = hollows
 	_build_ground()
+	if _meadow != null:
+		_meadow.refresh()
+
+
+## For the plants: red = height, green = how much may grow (0 on cliffs and in
+## the blood), one pixel per cell corner.
+func growth_map() -> Image:
+	var data := PackedFloat32Array()
+	data.resize(_side * _side * 2)
+	for iz in _side:
+		for ix in _side:
+			var i := iz * _side + ix
+			var l := _h[iz * _side + maxi(ix - 1, 0)]
+			var r := _h[iz * _side + mini(ix + 1, _side - 1)]
+			var a := _h[maxi(iz - 1, 0) * _side + ix]
+			var b := _h[mini(iz + 1, _side - 1) * _side + ix]
+			var steep := Vector2(r - l, b - a).length() / (CELL * 2.0)
+			data[i * 2] = _h[i]
+			data[i * 2 + 1] = 1.0 - (smoothstep(2.0, 3.2, steep) if _h[i] > TOP - 1.0 else smoothstep(0.5, 1.0, steep)) if _h[i] > -60.0 else 0.0
+	for h: Array in _hollows:
+		var at: Vector3 = h[0]
+		var reach: float = h[1] + 2.5
+		for iz in range(floori((at.z - reach + HALF) / CELL), ceili((at.z + reach + HALF) / CELL) + 1):
+			for ix in range(floori((at.x - reach + HALF) / CELL), ceili((at.x + reach + HALF) / CELL) + 1):
+				if ix >= 0 and iz >= 0 and ix < _side and iz < _side:
+					data[(iz * _side + ix) * 2 + 1] = 0.0
+	return Image.create_from_data(_side, _side, false, Image.FORMAT_RGF, data.to_byte_array())
 
 
 func _distances() -> void:
@@ -155,6 +188,9 @@ func _rock_material() -> ShaderMaterial:
 	for part: String in ["ground", "cliff"]:
 		for map: String in ["albedo", "normal", "rough"]:
 			m.set_shader_parameter(part + "_" + map, load(ASSETS + part + "_" + map + ".jpg"))
+	for k: String in [["albedo", "diff"], ["normal", "nor_gl"], ["arh", "arh"]].map(func(a: Array) -> String: return a[0] + ":" + a[1]):
+		m.set_shader_parameter("turf_" + k.get_slice(":", 0), load("res://worlds/monster/giant/tex/stadt/aerial_grass_rock_%s_2k.jpg" % k.get_slice(":", 1)))
+	m.set_shader_parameter("noise_tex", load("res://worlds/monster/giant/tex/rauschen.png"))
 	return m
 
 
@@ -251,11 +287,11 @@ func _model(name_: String) -> Array:
 
 
 ## Scanned rocks (Poly Haven, CC0) along the rim and on the ledges, dead wood
-## and roots between them, and tufts of grass and fern on the flat ground.
+## and roots between them, and fern on the flat ground (grass: plants/meadow.gd).
 func _build_boulders() -> void:
 	_scatter(_model("boulder_01") + _model("rock_moss_set_01"), 900, 12.0, 70.0, 1.0, 9.0, 260.0)
 	_scatter(_model("root_cluster_01") + _model("dead_tree_trunk"), 90, 10.0, 30.0, 2.0, 6.0, 200.0)
-	_scatter(_model("grass_medium_01") + _model("fern_02"), 8000, 0.0, 30.0, 0.8, 2.2, 75.0)
+	_scatter(_model("fern_02"), 1800, 0.0, 30.0, 0.8, 2.0, 75.0)
 
 
 ## `count` pieces of `models`, between near and far (m) from the footprint,
@@ -310,6 +346,41 @@ func _scatter(models: Array, count: int, near: float, far: float, small: float, 
 		add_child(mmi)
 
 
+## Shreds of mist that hang in the gorges and drift along the foot of the cliffs.
+func _build_mist() -> void:
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://worlds/monster/mountain/mist.gdshader")
+	mat.set_shader_parameter("noise_tex", load("res://worlds/monster/giant/tex/rauschen.png"))
+	var quad := QuadMesh.new()
+	quad.material = mat
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = quad
+	var spots: Array[Transform3D] = []
+	var tries := 0
+	while spots.size() < 70 and tries < 6000:
+		tries += 1
+		var x := _rng.randf_range(-330.0, 330.0)
+		var z := _rng.randf_range(-330.0, 330.0)
+		var y := get_height(x, z)
+		if y > -45.0 or _dist[clampi(int(round((z + HALF) / CELL)), 0, _side - 1) * _side + clampi(int(round((x + HALF) / CELL)), 0, _side - 1)] > 130.0:
+			continue
+		var s := _rng.randf_range(60.0, 130.0)
+		spots.append(Transform3D(Basis.from_scale(Vector3(s, s * 0.55, s)), Vector3(x, _rng.randf_range(-62.0, -28.0), z)))
+	mm.instance_count = spots.size()
+	for i in spots.size():
+		mm.set_instance_transform(i, spots[i])
+		mm.set_instance_custom_data(i, Color(_rng.randf(), _rng.randf(), _rng.randf(), 1.0))
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "Mist"
+	mmi.multimesh = mm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	mmi.extra_cull_margin = 80.0
+	add_child(mmi)
+
+
 ## The sea of cloud: a lit sheet of heaped tops (clouds.gdshader) a little
 ## below the ledges, and a darker one further down that shows through its gaps.
 func _build_clouds() -> void:
@@ -336,7 +407,7 @@ func _build_clouds() -> void:
 	cn.fractal_gain = 0.4
 	cells.noise = cn
 	var shader := preload("res://worlds/monster/mountain/clouds.gdshader")
-	for layer: Array in [[-80.0, 1.0, Color(0.56, 0.53, 0.52)], [-125.0, 1.6, Color(0.4, 0.39, 0.43)]]:
+	for layer: Array in [[-80.0, 1.0, Color(0.47, 0.44, 0.43)], [-125.0, 1.6, Color(0.4, 0.39, 0.43)]]:
 		var mat := ShaderMaterial.new()
 		mat.shader = shader
 		mat.set_shader_parameter("noise", tex)

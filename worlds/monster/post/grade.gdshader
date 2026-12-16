@@ -6,7 +6,7 @@ uniform sampler2D screen : hint_screen_texture, filter_linear;
 uniform float sharpen = 0.35;
 uniform float vignette = 0.24;
 uniform float grain = 0.018;
-uniform float contrast = 0.3;
+uniform float contrast = 0.22;
 uniform vec2 sun_uv = vec2(-2.0); // where the sun is in the picture
 uniform float sun_amount = 0.0;   // 0 when hidden or behind you
 
@@ -20,7 +20,7 @@ vec3 flare(vec2 uv, float aspect) {
 	vec2 p = (uv - 0.5) * k;
 	vec2 s = (sun_uv - 0.5) * k;
 	float d = length(p - s);
-	vec3 f = vec3(1.0, 0.82, 0.55) * (0.22 * exp(-d * 9.0) + 0.55 * exp(-d * 38.0)); // glare
+	vec3 f = vec3(1.0, 0.82, 0.55) * (0.12 * exp(-d * 9.0) + 0.55 * exp(-d * 38.0)); // glare
 	float a = atan(p.y - s.y, p.x - s.x);
 	f += vec3(1.0, 0.86, 0.62) * pow(abs(sin(a * 4.0 + 0.4)), 40.0) * exp(-d * 11.0) * 0.35; // rays
 	f += vec3(0.95, 0.75, 0.55) * exp(-abs(p.y - s.y) * 160.0) * exp(-abs(p.x - s.x) * 4.5) * 0.3; // streak

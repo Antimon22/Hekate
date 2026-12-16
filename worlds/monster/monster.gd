@@ -32,6 +32,10 @@ func _ready() -> void:
 	life.name = "Life"
 	life.giant = giant
 	add_child.call_deferred(life) # after the models have their materials
+	var torches := preload("res://worlds/monster/fire/torches.gd").new()
+	torches.name = "Torches"
+	torches.giant = giant
+	add_child(torches)
 	ladders = preload("res://worlds/monster/ladders.gd").new()
 	ladders.name = "Ladders"
 	ladders.player = player

@@ -26,8 +26,8 @@ func _ready() -> void:
 	sun.directional_shadow_blend_splits = true
 	sun.light_volumetric_fog_energy = 1.0
 	sun.look_at_from_position(Vector3.ZERO, -SUN_DIR.normalized())
-	sun.light_color = Color(1.0, 0.83, 0.64) # low and warm, late in the day
-	sun.light_energy = 2.4
+	sun.light_color = Color(1.0, 0.77, 0.52) # low and warm, late in the day
+	sun.light_energy = 2.7
 	sun.light_angular_distance = 0.6
 
 	# Light thrown back by ground and mist: warm, from the other side, so the
@@ -35,7 +35,7 @@ func _ready() -> void:
 	var bounce := DirectionalLight3D.new()
 	bounce.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	bounce.light_color = Color(1.0, 0.82, 0.68)
-	bounce.light_energy = 0.28
+	bounce.light_energy = 0.32
 	bounce.light_specular = 0.0
 	bounce.light_volumetric_fog_energy = 0.0
 	bounce.shadow_enabled = false
@@ -45,14 +45,21 @@ func _ready() -> void:
 	var env: Environment = (world.get_node("WorldEnvironment") as WorldEnvironment).environment
 	var sky_mat := ShaderMaterial.new()
 	sky_mat.shader = preload("res://worlds/monster/sky/morning.gdshader")
+	sky_mat.set_shader_parameter("noise_tex", load("res://worlds/monster/giant/tex/rauschen.png"))
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.55, 0.64, 0.84) # the blue of the sky in the shadows
-	env.ambient_light_energy = 0.62 # dark shadows: the sun has to carry the picture
+	sky.radiance_size = Sky.RADIANCE_SIZE_128
+	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+	# The shadows are lit by the sky itself, brighter from above and from the sun's
+	# side: an even colour from everywhere would show no relief in them.
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_color = Color(0.55, 0.62, 0.8)
+	env.ambient_light_sky_contribution = 0.8
+	env.ambient_light_energy = 1.35
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.0
+	env.tonemap_exposure = 1.15
 	env.tonemap_white = 6.0
 	env.ssao_radius = 1.6
 	env.ssao_intensity = 3.0
@@ -60,26 +67,35 @@ func _ready() -> void:
 	# lit warm toward the sun.
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.7, 0.68, 0.68)
-	env.fog_sun_scatter = 0.3
-	env.fog_density = 0.0001
-	env.fog_aerial_perspective = 0.2
+	env.fog_sun_scatter = 0.2
+	env.fog_density = 0.00006
+	env.fog_aerial_perspective = 0.1
 	env.fog_sky_affect = 0.0
 	env.fog_height = -40.0
 	env.fog_height_density = 0.012
 	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = 0.0012
+	env.volumetric_fog_density = 0.0007
 	env.volumetric_fog_albedo = Color(0.86, 0.84, 0.82)
-	env.volumetric_fog_anisotropy = 0.6 # bright toward the sun: light shafts in the backlight
+	env.volumetric_fog_anisotropy = 0.5 # bright toward the sun: light shafts in the backlight
 	env.volumetric_fog_length = 160.0
 	env.volumetric_fog_ambient_inject = 0.08
 	env.volumetric_fog_sky_affect = 0.0
+	# Light thrown from sunlit walls and ground into the shade, and the sky's
+	# light kept out of archways and rooms.
+	env.sdfgi_enabled = true
+	env.sdfgi_use_occlusion = true
+	env.sdfgi_cascades = 4
+	env.sdfgi_min_cell_size = 0.4
+	env.sdfgi_energy = 3.1
+	env.sdfgi_bounce_feedback = 0.4
+	env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
 	env.glow_enabled = true
 	env.glow_intensity = 0.5
 	env.glow_bloom = 0.04
 	env.glow_hdr_threshold = 0.95
 	env.adjustment_enabled = true
-	env.adjustment_contrast = 1.12
-	env.adjustment_saturation = 1.0
+	env.adjustment_contrast = 1.04
+	env.adjustment_saturation = 1.06
 
 	var layer := CanvasLayer.new()
 	layer.layer = 1

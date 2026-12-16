@@ -1,11 +1,15 @@
-# Texturen der Stadt
+# Texturen der Stadt, des Riesen und des Bergs
 
 Alle von Poly Haven (https://polyhaven.com), Lizenz CC0 (frei nutzbar, auch kommerziell, ohne Namensnennung), 2k.
+`_diff` = Farbe, `_nor_gl` = Relief, `_arh` = von uns gepackt: Rot Verschattung, Grün Rauheit, Blau Höhe.
 
-- rock_surface: https://polyhaven.com/a/rock_surface (Mauersteine, grau)
-- old_sandstone_02: https://polyhaven.com/a/old_sandstone_02 (Mauersteine, Sandstein)
-- weathered_brown_planks: https://polyhaven.com/a/weathered_brown_planks (Holz)
-- clay_roof_tiles_02: https://polyhaven.com/a/clay_roof_tiles_02 (rote Dächer)
-- roof_slates_03: https://polyhaven.com/a/roof_slates_03 (Schieferdächer)
-- rust_coarse_01: https://polyhaven.com/a/rust_coarse_01 (Eisen)
-- damaged_plaster: https://polyhaven.com/a/damaged_plaster (Putz)
+- rock_surface: https://polyhaven.com/a/rock_surface
+- rock_boulder_dry: https://polyhaven.com/a/rock_boulder_dry
+- worn_rock_natural_01: https://polyhaven.com/a/worn_rock_natural_01
+- mossy_rock: https://polyhaven.com/a/mossy_rock
+- aerial_grass_rock: https://polyhaven.com/a/aerial_grass_rock
+- weathered_brown_planks: https://polyhaven.com/a/weathered_brown_planks
+- rust_coarse_01: https://polyhaven.com/a/rust_coarse_01
+- damaged_plaster: https://polyhaven.com/a/damaged_plaster
+
+`../rauschen.png` ist selbst erzeugt (Rauschen in vier Feinheiten).
