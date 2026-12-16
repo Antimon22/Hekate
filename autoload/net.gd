@@ -212,6 +212,12 @@ func _event(event: String, args: Array) -> void:
 		if pup and pup.form and pup.form.has_method("net_event"):
 			pup.form.net_event(args)
 		return
+	if event == "wink": # the crow man's eye
+		var winker := get_puppet(multiplayer.get_remote_sender_id())
+		var his := winker.body.get_node_or_null("AltModel") if winker else null
+		if his and his.has_method("wink"):
+			his.wink(args[0])
+		return
 	var scene := get_tree().current_scene
 	if scene and scene.has_method("net_event") and same_world(multiplayer.get_remote_sender_id()):
 		scene.net_event(event, multiplayer.get_remote_sender_id(), args)

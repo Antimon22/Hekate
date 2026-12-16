@@ -7,6 +7,8 @@ extends Node
 ##   Main  the shadow figure; key 1 turns you into a flock of crows
 ##   Ork   the orc warrior (art/orc/orc.glb), heavier, no transformation yet
 ##   Spinnenfrau  eight legs, moves by itself (player/spider/): shoots threads, walks on them
+##   Krähenmann  Main's abilities (key 1, F3) in a crow's body with a cloak and
+##         sleeves of loose feathers (player/crowman/)
 
 signal changed(profile: Profile)
 
@@ -75,6 +77,19 @@ func _ready() -> void:
 	spider.sprint_speed = 7.8
 	spider.jump_height = 2.0
 	list.append(spider)
+
+	var crowman := Profile.new()
+	crowman.id = "crowman"
+	crowman.title = "Krähenmann"
+	crowman.model = load("res://player/crowman/crowman.tscn")
+	crowman.bone_map = _rigify_to_ual()
+	crowman.scale_ratio = 0.975 / 0.92
+	crowman.eye_height = 1.76 # 1.95 m tall
+	crowman.third_height = 2.05
+	crowman.tag_height = 2.3
+	crowman.can_bird = true # all that Main can do
+	crowman.shadow_hands = true
+	list.append(crowman)
 
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS) == OK:

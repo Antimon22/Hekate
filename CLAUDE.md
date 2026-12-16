@@ -82,6 +82,22 @@ A world may have `ground_is_soft(collider) -> bool` for the sound of her feet.
 Test: `-- --world=lobby --profile=spider --spidertest=<dir>`; co-op: add `--host`,
 and a second game with `--join=127.0.0.1 --spiderwatch=<dir>`.
 
+## Crow man (`player/crowman/`, profile "crowman", key P)
+
+Main's abilities (key 1, F3) in a body of his own: `Profile.model` is
+`crowman.tscn`, whose script builds `art/crowman/crowman.glb` with the feather
+shader. The Retarget poses the body; cloak (`FED_M*`) and wing sleeves
+(`FED_L*`, `FED_R*`) are chains of bones that a `SpringBoneSimulator3D` swings
+afterwards, with wind from his own speed, then `feather_limit.gd` stops them
+from folding over. Test with pictures:
+`-- --world=monster --profile=crowman --crowmantest=<dir>`.
+`CrowmanSound` plays steps when a foot comes down (soft or hard ground, see
+`ground_is_soft`), jump, landing, crouching, the cloak in a sprint, his voice; files are
+made by `tools/make_crowman_sounds.py`. `CrowmanFace` blinks; **B** winks (event
+"wink" in co-op); the lids are drawn by `art/crowman/kopf.gdshader` with `lid.png`.
+`CrowVisitor`: every 18 to 50 s one or two wild crows fly in, circle him, may sit down
+near him and leave (each game has its own). Test: `--crowmanlife=<dir>`.
+
 ## Crow form (`player/crow_form/`, key 1)
 
 Belongs to the character: the Player adds a `CrowForm`, so it works in every

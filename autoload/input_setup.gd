@@ -25,6 +25,7 @@ const KEYS := {
 	"profile": [KEY_P],
 	"home_key": [KEY_K],
 	"web_climb": [KEY_E],
+	"wink": [KEY_B],
 	"web_shoot": [],
 }
 
