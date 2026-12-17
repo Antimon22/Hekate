@@ -6,6 +6,8 @@ extends Node
 ## --feettest=<dir> (City of Life has the light for it): a small course of steps, a
 ## ramp, rubble and an edge; measures how far standing feet are from the ground,
 ## with and without SpiderFeet.
+## --walltest=<dir> (City of Life): up slopes of 45 to 90 degrees, over the top,
+## along a wall, down again, off with a jump; then at walls of the city itself.
 ## --spiderwatch=<dir> in a second game that joined: follows the other player's
 ## spider with a camera, and prints and pictures what arrives here.
 
@@ -17,7 +19,9 @@ var _errors := 0
 
 
 func _ready() -> void:
-	if "--feettest" in " ".join(OS.get_cmdline_user_args()):
+	if "--walltest" in " ".join(OS.get_cmdline_user_args()):
+		_walls.call_deferred()
+	elif "--feettest" in " ".join(OS.get_cmdline_user_args()):
 		_feet.call_deferred()
 	elif watched:
 		_watch.call_deferred()
@@ -186,10 +190,9 @@ func _run() -> void:
 	await _wait(0.45)
 	await _shot("04_sprung")
 	_check("in der Luft", form.state == SpiderForm.State.AIR, form.state)
-	await _wait(1.0)
-	_key("move_forward", false)
+	_key("move_forward", false) # further on she would run up a wall
 	_key("sprint", false)
-	await _wait(1.0)
+	await _wait(2.0)
 	_check("gelandet", form.state == SpiderForm.State.GROUND, form.state)
 	_key("crouch", true)
 	await _wait(0.8)
@@ -339,6 +342,124 @@ func _measure() -> void:
 		if _tips[i] != Vector3.INF:
 			(_slip.get_or_add(_part, []) as Array).append(at.distance_to(_tips[i]))
 		_tips[i] = at
+
+
+func _walls() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--walltest="):
+			dir = a.get_slice("=", 1)
+	DirAccess.make_dir_recursive_absolute(dir)
+	while Worlds.current_id() != "monster":
+		await get_tree().process_frame
+	await _wait(3.0)
+	DebugOverlay.visible = false
+	var p := FX.player as Player
+	p.rig.mode = CameraRig.Mode.THIRD
+	p.rig.reapply_mode()
+	var cam := Camera3D.new()
+	cam.fov = 55.0
+	get_tree().current_scene.add_child(cam)
+	var o := p.global_position + Vector3(-260, 40, 0)
+	var sun := DirectionalLight3D.new()
+	sun.rotation = Vector3(-0.8, 0.9, 0)
+	get_tree().current_scene.add_child(sun)
+	var degs := [50.0, 60.0, 70.0, 80.0, 90.0]
+	for i in degs.size():
+		var at := o + Vector3(i * 20.0, 0, 0)
+		_box(Vector3(14, 1, 16), at + Vector3(0, -0.5, 4))
+		var a := deg_to_rad(degs[i])
+		# a thick slab whose front face starts at z = -4 and leans back
+		var len := 8.0 / sin(a)
+		var mid := at + Vector3(0, 4, -4 - 4.0 / tan(a))
+		_box(Vector3(10, 2, len), mid - Vector3(0, cos(a), sin(a)), Vector3(a, 0, 0))
+		_box(Vector3(10, 1, 8), at + Vector3(0, 7.5, -4 - 8.0 / tan(a) - 4.0))
+		p.global_position = at + Vector3(0, 0.1, 0)
+		p.velocity = Vector3.ZERO
+		p.rig.yaw = 0.0
+		p.rig.pitch = 0.1
+		await _wait(0.8)
+		_key("move_forward", true)
+		var t := 0.0
+		var shot := false
+		var stood := 0.0
+		while t < 9.0 and p.global_position.y < at.y + 7.9:
+			await get_tree().process_frame
+			t += get_process_delta_time()
+			if not shot and p.global_position.y > at.y + 3.5:
+				shot = true
+				cam.global_position = p.global_position + Vector3(4.6, 0.8, 3.0)
+				cam.look_at(p.global_position + form.surface_up() * 0.7)
+				cam.make_current()
+				await _shot("wand_%d" % degs[i])
+				stood = form.surface_up().y
+				var foot := []
+				for l in form.feet.legs:
+					foot.append("%s" % SpiderFeet.Mode.keys()[l.mode])
+				print("[wall] %d Grad: Füße %s" % [degs[i], foot])
+				p.rig.cam.make_current()
+				await _wait(0.1)
+				await _shot("wand_%d_spiel" % degs[i])
+		await _wait(0.5)
+		_key("move_forward", false)
+		await _wait(0.4)
+		_check("%d Grad hinauf" % degs[i], p.global_position.y > at.y + 7.5 and form.state == SpiderForm.State.GROUND, "%.1f s, Höhe %.1f, %s, oben am Hang %.2f" % [t, p.global_position.y - at.y, SpiderForm.State.keys()[form.state], stood])
+	# Along the upright wall, down it, and off with a jump.
+	var w := o + Vector3(80.0, 0, 0)
+	p.global_position = w + Vector3(0, 0.1, -2.5)
+	p.velocity = Vector3.ZERO
+	await _wait(0.5)
+	_key("move_forward", true)
+	await _wait(1.3)
+	_key("move_forward", false)
+	await _wait(0.4)
+	var h0 := p.global_position
+	await _wait(1.0)
+	_check("hält still an der Wand", form.state == SpiderForm.State.CLING and p.global_position.distance_to(h0) < 0.02, p.global_position - h0)
+	_key("move_right", true)
+	await _wait(1.0)
+	_key("move_right", false)
+	await _wait(0.3)
+	_check("seitwärts", p.global_position.x - h0.x > 1.5 and absf(p.global_position.y - h0.y) < 0.3, p.global_position - h0)
+	cam.global_position = p.global_position + Vector3(-3.5, 1.5, 4.0)
+	cam.look_at(p.global_position + form.surface_up() * 0.7)
+	cam.make_current()
+	await _shot("wand_seitwaerts")
+	p.rig.cam.make_current()
+	_key("move_back", true)
+	await _wait(2.5)
+	_key("move_back", false)
+	await _wait(0.4)
+	_check("hinunter auf den Boden", form.state == SpiderForm.State.GROUND and p.global_position.y < w.y + 0.2, p.global_position - w)
+	p.global_position = w + Vector3(0, 0.1, -2.5)
+	_key("move_forward", true)
+	await _wait(1.5)
+	_key("move_forward", false)
+	await _tap("jump")
+	await _wait(0.3)
+	_check("abspringen", form.state == SpiderForm.State.AIR, SpiderForm.State.keys()[form.state])
+	await _wait(1.5)
+	# In the city: from everywhere round the spawn against whatever is there.
+	for e: Array in [[Vector3(-78.1, 43.2, -26.5), Vector3(0, 0, -1), "arm"], [Vector3(-78.1, 43.2, -26.5), Vector3(-1, 0, 0), "arm2"], [Vector3(-46.0, 12.5, -10.0), Vector3(0, 0, -1), "stuetzmauer"],
+			[Vector3(-50.0, 0.5, -20.0), Vector3(0.2, 0, -1), "fels"], [Vector3(-40.0, 12.6, -18.3), Vector3(0.9, 0, -0.1), "haus"], [Vector3(-62.0, 1.0, -30.0), Vector3(1, 0, 0), "berg"]]:
+		p.global_position = e[0]
+		p.velocity = Vector3.ZERO
+		p.rig.yaw = atan2(-e[1].x, -e[1].z)
+		p.rig.pitch = 0.1
+		await _wait(0.8)
+		var from := p.global_position
+		_key("move_forward", true)
+		var seen := {}
+		var top := from.y
+		for i in 80:
+			await _wait(0.1)
+			seen[SpiderForm.State.keys()[form.state]] = seen.get(SpiderForm.State.keys()[form.state], 0) + 1
+			top = maxf(top, p.global_position.y)
+			if i == 25 or i == 55:
+				await _shot("stadt_%s_%d" % [e[2], i])
+		_key("move_forward", false)
+		print("[wall] Stadt %s: von %s nach %s, höchstens %.1f m höher, %s" % [e[2], from, p.global_position, top - from.y, seen])
+	print("[wall] %d Fehler" % _errors)
+	get_tree().quit()
 
 
 func _feet() -> void:

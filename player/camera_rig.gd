@@ -148,9 +148,13 @@ func _process(delta: float) -> void:
 		target_h -= crouch_drop_first if first else crouch_drop_third
 	_height = lerpf(_height, target_h, k)
 
-	# Landing dip: damped spring back to 0.
-	_dip_vel += (-_dip * 180.0 - _dip_vel * 18.0) * delta
-	_dip += _dip_vel * delta
+	# Landing dip: damped spring back to 0. In small steps: in one step of a slow
+	# frame (below 13 FPS) it would swing up instead, and throw the camera away.
+	var steps := ceili(minf(delta, 0.25) / 0.02)
+	for i in steps:
+		var dt := minf(delta, 0.25) / steps
+		_dip_vel += (-_dip * 180.0 - _dip_vel * 18.0) * dt
+		_dip += _dip_vel * dt
 
 	# First-person head bob.
 	var speed := Vector2(player.velocity.x, player.velocity.z).length()
@@ -159,7 +163,7 @@ func _process(delta: float) -> void:
 		_bob_t += delta * speed * 1.9
 		bob = Vector3(cos(_bob_t) * bob_amount * 0.6, absf(sin(_bob_t)) * bob_amount, 0.0)
 
-	var target := player.get_global_transform_interpolated().origin + Vector3.UP * (_height + _dip)
+	var target := player.get_global_transform_interpolated().origin + player.view_up() * (_height + _dip) + Vector3.UP * player.shown_lift()
 	if first:
 		global_position = target
 	else:

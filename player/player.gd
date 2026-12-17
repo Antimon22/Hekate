@@ -43,6 +43,15 @@ var _rising_from_jump := false
 var is_remote := false
 ## Key 1: turn into crows and fly (local player only; null on a puppet).
 var crow_form: CrowForm
+## Worlds with big steps turn this on: body and camera then glide over the
+## steps as over a ramp, while the collider still goes from step to step.
+var smooth_steps := false
+const STEP_WINDOW := 0.4 ## looked at this far ahead and behind
+var _seen_y := 0.0 ## height at which the body is shown
+var _seen_at := Vector3.INF
+var _lift := 0.0 ## shown height minus real height, now and one tick ago
+var _lift_before := 0.0
+var _steady := 0.0
 var _remote_floor := true
 var _net_have := false
 var _net_pos := Vector3.ZERO
@@ -184,7 +193,65 @@ func _held(action: StringName) -> bool:
 	return not Net.typing and Input.is_action_pressed(action)
 
 
+## Away from what it stands on: up, or off the wall for the spider.
+func view_up() -> Vector3:
+	return form.surface_up() if form else Vector3.UP
+
+
+## How much higher (or lower) than the collider the player is shown.
+func shown_lift() -> float:
+	return lerpf(_lift_before, _lift, Engine.get_physics_interpolation_fraction())
+
+
+## The world has lifted it onto a step: as good as ground under its feet.
+func stepped() -> void:
+	_steady = 0.25
+
+
+func _smooth_steps(delta: float) -> void:
+	_lift_before = _lift
+	var y := global_position.y
+	# Just lifted onto a step it hangs in the air for a moment: that counts.
+	_steady = 0.2 if is_on_floor() else (_steady - delta if velocity.y < 0.5 else 0.0)
+	if _seen_at.distance_to(global_position) > 1.6: # spawned or teleported
+		_seen_y = y
+		_lift = 0.0
+		_lift_before = 0.0
+	elif form and form.clinging():
+		_lift *= exp(-10.0 * delta)
+	elif _steady > 0.0:
+		# The mean ground around the feet along the way: straight on a ramp, and
+		# on stairs too, if the stretch is about as long as one tread.
+		var run := Vector3(velocity.x, 0.0, velocity.z)
+		var reach := STEP_WINDOW * clampf(run.length() / 2.0, 0.0, 1.0)
+		var goal := y
+		if reach > 0.05:
+			run = run.normalized()
+			var space := get_world_3d().direct_space_state
+			var sum := 0.0
+			for i in 16:
+				var at := global_position + run * reach * ((i + 0.5) / 8.0 - 1.0)
+				var q := PhysicsRayQueryParameters3D.create(at + Vector3.UP, at + Vector3.DOWN, 1)
+				q.exclude = [get_rid()]
+				var hit := space.intersect_ray(q)
+				sum += hit.position.y if not hit.is_empty() and hit.normal.y > 0.5 else y
+			goal = sum / 16.0
+		_seen_y = lerpf(_seen_y, goal, 1.0 - exp(-20.0 * delta))
+		_lift = clampf(_seen_y - y, -1.2, 1.2)
+	else:
+		_lift *= exp(-10.0 * delta)
+	_seen_y = y + _lift
+	_seen_at = global_position
+	body.position.y = _lift
+
+
 func _physics_process(delta: float) -> void:
+	_move(delta)
+	if smooth_steps:
+		_smooth_steps(delta)
+
+
+func _move(delta: float) -> void:
 	var input := Vector2.ZERO if Net.typing \
 		else Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var wish := Basis(Vector3.UP, rig.walk_yaw(input)) * Vector3(input.x, 0.0, input.y)

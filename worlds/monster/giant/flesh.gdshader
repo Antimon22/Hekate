@@ -46,6 +46,12 @@ void fragment() {
 	float pooled = smoothstep(0.45, 0.75, big.b * 0.3 + (1.0 - orm.r) * 0.9 + max(-n.y, 0.0) * 0.45 + small.r * 0.2);
 	deep = mix(deep, vec3(0.13, 0.004, 0.006), pooled * 0.6);
 	vec3 col = mix(deep, base * vec3(0.8, 0.74, 0.62), white);
+	// Where the guts come out of him they are covered in blood (wound/).
+	float torn = 1.0 - smoothstep(16.0, 62.0, distance(rest, vec3(-16.0, 24.0, 88.0)) + (big.r - 0.5) * 34.0);
+	float run = texture(noise_tex, vec2((rest.x + rest.z * 0.7) * 0.21, rest.y * 0.035)).r;
+	float gore = torn * smoothstep(0.62, 0.36, run * 0.6 + small.g * 0.4 - torn * 0.22);
+	col = mix(col, mix(vec3(0.15, 0.003, 0.004), vec3(0.05, 0.001, 0.002), smoothstep(0.35, 0.7, small.r)), gore * 0.9);
+	pooled = max(pooled, gore);
 	float film = smoothstep(0.34, 0.6, big.g * 0.55 + small.r * 0.45 + pooled * 0.2);
 	vec3 fold = tri_bend(relief_n, rest / 2.6, w) * 0.55 + tri_bend(relief_n, rest / 0.7, w) * 0.3 * (1.0 - film * 0.6);
 	vec2 nt = texture(normal_tex, UV).xy * 2.0 - 1.0;

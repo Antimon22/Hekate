@@ -27,6 +27,11 @@ var _ground_mi: MeshInstance3D
 var _ground_body: StaticBody3D
 var _ground_mat: Material
 var _meadow: Node3D
+const POND := -0.95 ## level of the blood in the wide hollows
+const POND_FLOOR := -1.55 ## (less than 1.5 m below the ground round them)
+var basins: Array[Rect2] = [] ## those hollows, x/z
+var keep_bare: Array = [] ## lines (PackedVector3Array) where little may grow
+var _sunk := PackedFloat32Array() ## 0..1: part of such a hollow
 var _hollows: Array = [] ## [centre (y = level of the ground), radius]
 
 
@@ -81,6 +86,11 @@ func growth_map() -> Image:
 			var steep := Vector2(r - l, b - a).length() / (CELL * 2.0)
 			data[i * 2] = _base[i] # the plants add the earth themselves
 			data[i * 2 + 1] = 1.0 - (smoothstep(2.0, 3.2, steep) if _h[i] > TOP - 1.0 else smoothstep(0.5, 1.0, steep)) if _h[i] > -60.0 else 0.0
+	for i in _side * _side:
+		data[i * 2 + 1] *= 1.0 - smoothstep(0.2, 0.6, _sunk[i])
+	for line: PackedVector3Array in keep_bare:
+		for p in line:
+			data[(int(round((p.z + HALF) / CELL)) * _side + int(round((p.x + HALF) / CELL))) * 2 + 1] *= 0.93
 	for h: Array in _hollows:
 		var at: Vector3 = h[0]
 		var reach: float = h[1] + 2.5
@@ -89,6 +99,56 @@ func growth_map() -> Image:
 				if ix >= 0 and iz >= 0 and ix < _side and iz < _side:
 					data[(iz * _side + ix) * 2 + 1] = 0.0
 	return Image.create_from_data(_side, _side, false, Image.FORMAT_RGF, data.to_byte_array())
+
+
+## Where the rim came too close to the middle, the rock had broken away in deep
+## pits in the midst of the level ground. Fill them: wide shallow hollows with a
+## soft shore, in which the blood gathers (blood.gd). The real cliffs reach the
+## edge of the map and stay.
+func _fill_pits() -> void:
+	_sunk.resize(_side * _side)
+	_sunk.fill(0.0)
+	var seen := PackedByteArray()
+	seen.resize(_side * _side)
+	for start in _side * _side:
+		if seen[start] or _h[start] > TOP - 0.45:
+			continue
+		var pit: Array[int] = [start]
+		seen[start] = 1
+		var outside := false
+		var n := 0
+		while n < pit.size():
+			var i := pit[n]
+			n += 1
+			var ix := i % _side
+			var iz := i / _side
+			if ix == 0 or iz == 0 or ix == _side - 1 or iz == _side - 1:
+				outside = true
+				continue
+			for j: int in [i - 1, i + 1, i - _side, i + _side]:
+				if not seen[j] and _h[j] <= TOP - 0.45:
+					seen[j] = 1
+					pit.append(j)
+		if outside:
+			continue
+		var lo := Vector2(1e9, 1e9)
+		var hi := -lo
+		for i in pit:
+			_h[i] = TOP
+			if pit.size() < 6:
+				continue # a hole, not a hollow: just closed
+			var depth := 0
+			for j: int in [i - 1, i + 1, i - _side, i + _side]:
+				depth += 1 if pit.has(j) else 0
+			_sunk[i] = 1.0 if depth >= 3 else 0.72
+			var p := Vector2((i % _side) * CELL - HALF, (i / _side) * CELL - HALF)
+			lo = lo.min(p)
+			hi = hi.max(p)
+		if pit.size() >= 6:
+			basins.append(Rect2(lo, hi - lo).grow(CELL * 2.0))
+	for i in _side * _side:
+		if _sunk[i] > 0.0:
+			_h[i] = lerpf(TOP, POND_FLOOR, _sunk[i])
 
 
 func _distances() -> void:
@@ -172,6 +232,7 @@ func _heights() -> void:
 				_h[i] = maxf(_h[i], TOP) + lifted[i] * 1.08 + _noise.get_noise_2d(ix * 9.0, iz * 9.0) * minf(lifted[i], 1.0) * 0.45
 
 
+	_fill_pits()
 	# The flat top is earth, not a floor: it swells and dips a little, and rises
 	# round everything that stands on it (earth.png, worked out from the feet of
 	# the city's walls and pillars).
@@ -213,6 +274,9 @@ func _swell(x: float, z: float) -> float:
 func _swells(ix: int, iz: int) -> bool:
 	var x := int(ix * CELL - HALF)
 	var z := int(iz * CELL - HALF)
+	for i: int in [iz * _side + ix, iz * _side + ix + 1, (iz + 1) * _side + ix, (iz + 1) * _side + ix + 1]:
+		if _sunk[i] > 0.0:
+			return true
 	for j in range(z, z + 5):
 		for i in range(x, x + 5):
 			if _earth_at(i, j) > 0.0:
@@ -222,7 +286,13 @@ func _swells(ix: int, iz: int) -> bool:
 
 ## Height of the mountain at world x/z (the two triangles of the cell).
 func get_height(x: float, z: float) -> float:
-	return _tri(_base, x, z) + _swell(x, z)
+	return _tri(_base, x, z) + _swell(x, z) + _shore(x, z)
+
+
+## The hollows' ground is uneven, so their shore winds.
+func _shore(x: float, z: float) -> float:
+	var s := _tri(_sunk, x, z)
+	return _noise.get_noise_2d(x * 9.0, z * 9.0) * 0.75 * s * (1.35 - s) if s > 0.001 else 0.0
 
 
 func _tri(_h: PackedFloat32Array, x: float, z: float) -> float:
@@ -252,12 +322,17 @@ func _rock_material() -> ShaderMaterial:
 
 func _vertex(ix: int, iz: int) -> Vector3:
 	var p := Vector3(ix * CELL - HALF, _h[iz * _side + ix], iz * CELL - HALF)
-	if p.y < TOP - 1.0: # ragged sideways too, on the cliffs only: bays, ribs and
+	if p.y < TOP - 1.0 and _sunk[iz * _side + ix] == 0.0: # ragged sideways too, on the cliffs only: bays, ribs and
 		# columns (the fine part changes fast with height: overhangs, cracks)
 		var k := clampf((TOP - 1.0 - p.y) / 6.0, 0.0, 1.0) # none at the very rim
 		p.x += (_noise.get_noise_3d(p.x * 3.0, p.y * 3.0, p.z) * 6.0 + _noise.get_noise_3d(p.x * 11.0, p.y * 4.0, p.z * 11.0) * 2.5) * k
 		p.z += (_noise.get_noise_3d(p.z * 3.0, p.y * 3.0, p.x) * 6.0 + _noise.get_noise_3d(p.z * 11.0, p.y * 4.0, p.x * 11.0) * 2.5) * k
 	return p
+
+
+## Height at p with the bowls pressed in.
+func pressed_height(p: Vector3) -> float:
+	return _pressed(Vector3(p.x, get_height(p.x, p.z), p.z)).y
 
 
 ## Where a point of the ground lies once the hollows are pressed in.
@@ -414,6 +489,9 @@ func _scatter(models: Array, count: int, near: float, far: float, small: float, 
 		# The pieces lie side by side in their file: put each one's own foot here.
 		var box: AABB = (models[k][0] as Mesh).get_aabb()
 		var foot := Vector3(box.get_center().x, box.position.y, box.get_center().z)
+		if _tri(_sunk, x, z) > 0.05:
+			made += 1
+			continue # it would stand in the blood
 		sets[key].append(Transform3D(basis, Vector3(x, y - r * 0.06, z) - basis * foot))
 		made += 1
 	for key: Array in sets:

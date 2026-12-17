@@ -22,7 +22,8 @@ const CITY_MATS := {
 	"pflaster": ["worn_rock_natural_01", {"tile": 2.0, "tint": Color(0.56, 0.525, 0.48), "grey": 0.65, "moss_amount": 0.55, "relief": 0.025, "edge": 0.035}],
 	"moos": ["mossy_rock", {"tile": 1.5, "tint": Color(0.5, 0.5, 0.42), "moss_amount": 2.4, "edge": 0.2, "relief": 0.0}],
 	"putz": ["damaged_plaster", {"tile": 3.0, "tint": Color(0.8, 0.74, 0.64), "turn": false, "variation": 0.12, "moss_amount": 0.3, "relief": 0.02, "edge": 0.03}],
-	"holz": ["weathered_brown_planks", {"tile": 2.6, "tint": Color(0.86, 0.76, 0.66), "turn": false, "moss_amount": 0.45, "relief": 0.018, "edge": 0.035}],
+	"lehm": ["brown_mud_dry", {"tile": 2.4, "tint": Color(0.78, 0.7, 0.6), "grey": 0.5, "turn": false, "variation": 0.0, "moss_amount": 0.45, "relief": 0.0, "damp": 0.3, "bump": 0.8}],
+	"holz": ["weathered_brown_planks", {"tile": 2.6, "grey": 0.35, "tint": Color(0.8, 0.74, 0.67), "turn": false, "moss_amount": 0.45, "relief": 0.018, "edge": 0.035}],
 	"dunkel": ["weathered_brown_planks", {"tile": 2.2, "tint": Color(0.4, 0.34, 0.3), "turn": false, "moss_amount": 0.3, "relief": 0.018, "edge": 0.035}],
 	"dach": ["worn_rock_natural_01", {"tile": 1.9, "tint": Color(0.5, 0.275, 0.18), "grey": 0.6, "variation": 0.35, "moss_amount": 0.5, "relief": 0.012, "edge": 0.045, "damp": 0.7}],
 	"dach2": ["rock_surface", {"tile": 1.6, "tint": Color(0.5, 0.53, 0.57), "grey": 0.8, "variation": 0.3, "moss_amount": 0.5, "relief": 0.012, "edge": 0.04, "damp": 0.9}],
@@ -76,6 +77,8 @@ func _prepare(n: Node) -> void:
 					mi.set_surface_override_material(i, _detail_material(m as StandardMaterial3D))
 				elif VC_DETAIL.has(key):
 					mi.set_surface_override_material(i, _vc_material("scale", 0.72, 0.55))
+				elif key == "Ader" and str(mi.name).begins_with("Adern_Mauern"):
+					mi.set_surface_override_material(i, _vein_material())
 				elif VC_MATS.has(key) and m is BaseMaterial3D:
 					var bm := m as BaseMaterial3D
 					bm.vertex_color_use_as_albedo = true
@@ -120,6 +123,15 @@ func _city_material(key: String) -> ShaderMaterial:
 		sm.set_shader_parameter(k, v[k])
 	_cache["city_" + key] = sm
 	return sm
+
+
+func _vein_material() -> ShaderMaterial:
+	if not _cache.has("vein"):
+		var sm := ShaderMaterial.new()
+		sm.shader = load("res://worlds/monster/veins/vein.gdshader")
+		sm.set_shader_parameter("noise_tex", load(_dir + "/tex/rauschen.png"))
+		_cache["vein"] = sm
+	return _cache["vein"]
 
 
 func _with_strands(sm: ShaderMaterial) -> ShaderMaterial:

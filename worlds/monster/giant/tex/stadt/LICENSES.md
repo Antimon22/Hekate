@@ -11,5 +11,6 @@ Alle von Poly Haven (https://polyhaven.com), Lizenz CC0 (frei nutzbar, auch komm
 - weathered_brown_planks: https://polyhaven.com/a/weathered_brown_planks
 - rust_coarse_01: https://polyhaven.com/a/rust_coarse_01
 - damaged_plaster: https://polyhaven.com/a/damaged_plaster
+- brown_mud_dry: https://polyhaven.com/a/brown_mud_dry (Lehm in den Fugen der Häuser)
 
 `../rauschen.png` ist selbst erzeugt (Rauschen in vier Feinheiten).

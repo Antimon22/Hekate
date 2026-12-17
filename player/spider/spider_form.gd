@@ -8,6 +8,8 @@ extends Node3D
 ##               turns her back to it, shoots, and sticks the near end to the ground.
 ##   E           climbs onto a thread close by; W / S walk along it, at its far
 ##               end she jumps up onto what it hangs from; Space jumps off.
+##   walls       walk against a slope that is too steep to stand on, or a wall: she
+##               goes up it, round its edges and along it; Space jumps off.
 ##
 ## On another player's puppet the same node only shows her (_show_remote): what
 ## she does comes with the player's flags (net_bits), her threads as "spider"
@@ -15,7 +17,7 @@ extends Node3D
 ## Model space: she looks along +Z, so this node is turned half round (the
 ## player's body looks along -Z). It also tilts her with the ground or thread.
 
-enum State { GROUND, CROUCH_JUMP, AIR, LANDING, LOOKING, TURNING, SHOOTING, GLUING, CLIMBING, THREAD, LEAVING }
+enum State { GROUND, CROUCH_JUMP, AIR, LANDING, LOOKING, TURNING, SHOOTING, GLUING, CLIMBING, THREAD, LEAVING, CLING }
 
 const MODEL := preload("res://art/spider/spider_woman.glb")
 const CLIPS := "res://player/spider/clips.json"
@@ -26,6 +28,9 @@ const REACH := Vector2(4.0, 45.0) ## how far a thread goes
 const MAX_THREADS := 5
 const STAND := Vector2(0.45, 2.2) ## capsule radius, height
 const CROUCHED := 1.7
+const STEEP := 0.7 ## normal.y below this is a wall to her, above it ground
+const OVERHANG := -0.3 ## as far as she leans out over nothing
+const BELLY := 0.5 ## from here she feels for the wall
 
 var player: Player
 var anim: AnimationPlayer
@@ -61,6 +66,10 @@ var _old_shape: Shape3D
 var _was_captured := false
 var _queue := {} ## wishes from the keys until the next physics step
 var _old_yaw := 0.0
+var _up := Vector3.UP ## away from what she walks on
+var _crawl := Vector3.ZERO ## her speed on a wall
+var _bend := {} ## from one face to another: from, from_up, to, up, t, time
+var _let_go := 0.0 ## > 0: she just jumped off a wall
 
 
 func setup(p: Player) -> void:
@@ -110,7 +119,7 @@ func _ready() -> void:
 	hint.form = self
 	add_child(hint)
 	for a in OS.get_cmdline_user_args():
-		if (a.begins_with("--spidertest") or a.begins_with("--feettest")) and not get_tree().root.has_meta("spidertest"):
+		if (a.begins_with("--spidertest") or a.begins_with("--feettest") or a.begins_with("--walltest")) and not get_tree().root.has_meta("spidertest"):
 			get_tree().root.set_meta("spidertest", true)
 			var t := preload("res://player/spider/spider_tests.gd").new()
 			t.dir = a.get_slice("=", 1) if "=" in a else ""
@@ -193,10 +202,18 @@ func ray(a: Vector3, b: Vector3) -> Dictionary:
 # ---------------------------------------------------------------- commands ----
 
 func _jump(wish: Vector3) -> void:
-	if state == State.GROUND and player.is_on_floor() and not player.is_crouching:
+	# (Off the floor for a moment, over an edge or a bump, she can still push off.)
+	if state == State.GROUND and not player.is_crouching:
 		_go(State.CROUCH_JUMP)
 		anim.play("jump_start", 0.08)
 		anim.speed_scale = 1.6
+		player.jumped.emit()
+	elif state == State.CLING:
+		_let_go = 0.45
+		player.velocity = _up * 5.0 + Vector3.UP * 4.5 + _crawl * 0.4
+		_aimed_leap = false
+		_go(State.AIR)
+		_play("jump_air", 0.15)
 		player.jumped.emit()
 	elif state == State.THREAD:
 		var r := wish if wish.length() > 0.1 else forward()
@@ -300,6 +317,9 @@ func drive(delta: float, wish: Vector3, running: bool, crouching: bool) -> void:
 		if is_instance_valid(thread):
 			thread.release()
 		_go(State.AIR) # put somewhere else (a door, a fall): not on the thread any more
+	if state == State.CLING and at.distance_to(_last_pos) > 3.0:
+		_go(State.AIR)
+	_let_go -= delta
 	if _queue.has("shoot"):
 		shoot(crosshair())
 	if _queue.has("climb"):
@@ -313,7 +333,7 @@ func drive(delta: float, wish: Vector3, running: bool, crouching: bool) -> void:
 	var cam := player.rig.cam
 	var look_point := cam.global_position - cam.global_basis.z * 20.0
 	aim.shoot_point = _target
-	player.is_sprinting = running and wish.length() > 0.1 and state in [State.GROUND, State.THREAD]
+	player.is_sprinting = running and wish.length() > 0.1 and state in [State.GROUND, State.THREAD, State.CLING]
 	if state != State.GROUND:
 		_crouch(false)
 	match state:
@@ -354,7 +374,9 @@ func drive(delta: float, wish: Vector3, running: bool, crouching: bool) -> void:
 			if (_aimed_leap or wish.length() > 0.1) and Vector2(v.x, v.z).length() > 1.0:
 				_turn_to(_yaw_of(v), 4.0, delta)
 			player.move_and_slide()
-			if player.is_on_floor() and _t > 0.1:
+			if _catch_wall(wish):
+				pass
+			elif player.is_on_floor() and _t > 0.1:
 				if _aimed_leap: # she meant this spot, do not slide off the far side
 					player.velocity = Vector3.ZERO
 				_go(State.LANDING)
@@ -436,6 +458,9 @@ func drive(delta: float, wish: Vector3, running: bool, crouching: bool) -> void:
 		State.THREAD:
 			_walk_thread(delta, wish, running)
 			tilt = Vector2(_thread_pitch(), 0.0)
+		State.CLING:
+			_climb_wall(delta, wish, running)
+			look = 0.0
 		State.LEAVING:
 			tilt = Vector2(_thread_pitch(), 0.0)
 			player.global_position = thread.point_at(s)
@@ -447,6 +472,8 @@ func drive(delta: float, wish: Vector3, running: bool, crouching: bool) -> void:
 	if is_instance_valid(thread) and not thread.fixed and state in [State.SHOOTING, State.GLUING]:
 		thread.end = aim.tip
 	_last_pos = player.global_position
+	if state != State.CLING:
+		_up = _tip(_up, Vector3.UP, 1.0 - exp(-10.0 * delta))
 	_pose(delta, tilt, look, look_point, shooting)
 
 
@@ -486,6 +513,16 @@ func _crouch(want: bool) -> void:
 
 func _ground(delta: float, wish: Vector3, running: bool, crouching: bool) -> void:
 	_aimed_leap = false
+	if not crouching and wish.length() > 0.1:
+		var wall := _wall_ahead(wish.normalized())
+		if wall:
+			_cling_to(wall)
+			return
+	if not player.is_on_floor() and _t > 0.1:
+		var under := ray(player.global_position + Vector3.UP * 0.6, player.global_position + Vector3.DOWN * 0.9)
+		if _holds(under) and under.normal.y < STEEP and under.normal.y > 0.2:
+			_cling_to(under) # over the brim and down a steep slope
+			return
 	if not player.is_on_floor() and _t > 0.15 and not player.test_move(player.global_transform, Vector3.DOWN * 0.5):
 		_go(State.AIR)
 		return
@@ -519,6 +556,217 @@ func _ground(delta: float, wish: Vector3, running: bool, crouching: bool) -> voi
 			player.body.rotation.y += signf(w) * minf(absf(w), turn_rate * 1.6 * delta)
 		elif Vector2(player.velocity.x, player.velocity.z).length() < 0.8:
 			_play("crouch" if player.is_crouching else "idle", 0.25)
+
+
+# ------------------------------------------------------------------- walls ----
+
+## Which way is up for her now (the camera stands off the wall with it).
+func surface_up() -> Vector3:
+	return _up
+
+
+## On a wall: worlds that lift or push the player leave her alone then.
+func clinging() -> bool:
+	return state == State.CLING
+
+
+## a turned toward b, also if they point opposite ways.
+static func _tip(a: Vector3, b: Vector3, k: float) -> Vector3:
+	if a.dot(b) > 0.99999:
+		return b
+	if a.dot(b) < -0.999:
+		a = (a + Vector3(0.05, 0.0, 0.03)).normalized()
+	return a.slerp(b, k).normalized()
+
+
+## From flat ground to the surface she is on: directions are kept as if flat,
+## so "against the wall" becomes "up the wall".
+func _arc() -> Basis:
+	return Basis(Quaternion(Vector3.UP, _up)) if _up.dot(Vector3.UP) > -0.999 else Basis.IDENTITY
+
+
+func _holds(hit: Dictionary) -> bool:
+	return not hit.is_empty() and not hit.collider is AnimatableBody3D \
+			and (hit.collider is StaticBody3D or hit.collider is CSGShape3D)
+
+
+## Something steep in front of her, wide and high enough to walk up, and no stairs.
+func _wall_ahead(dir: Vector3) -> Dictionary:
+	var at := player.global_position
+	var side := dir.cross(Vector3.UP)
+	var hits: Array[Dictionary] = []
+	for o: Vector3 in [Vector3.UP * 0.45, Vector3.UP * 1.05, Vector3.UP * 0.75 + side * 0.3, Vector3.UP * 0.75 - side * 0.3]:
+		var h := ray(at + o, at + o + dir * 1.7)
+		if not _holds(h) or h.normal.y > STEEP or h.normal.y < OVERHANG or h.normal.dot(dir) > -0.35:
+			return {}
+		hits.append(h)
+	if hits[0].position.distance_to(at + Vector3.UP * 0.45) > STAND.x + 0.35:
+		return {}
+	var n: Vector3 = (hits[0].normal + hits[1].normal).normalized()
+	if absf((hits[1].position - hits[0].position).normalized().dot(n)) > 0.4:
+		return {} # the faces of steps: their edges lie on another slope than they do
+	return hits[0]
+
+
+## In the air against something: she gets hold of it.
+func _catch_wall(wish: Vector3) -> bool:
+	if _let_go > 0.0 or _aimed_leap or player.is_on_floor():
+		return false
+	for i in player.get_slide_collision_count():
+		var c := player.get_slide_collision(i)
+		var n := c.get_normal()
+		if n.y > STEEP or n.y < OVERHANG or not (n.y > 0.35 or wish.dot(-n) > 0.3):
+			continue
+		if n.y < 0.35 and _wall_ahead((-n * Vector3(1, 0, 1)).normalized()).is_empty():
+			continue # only the edge of a step, or a post
+		var h := ray(c.get_position() + n * 0.4, c.get_position() - n * 0.4)
+		if _holds(h) and h.normal.y < STEEP and h.normal.y > OVERHANG:
+			_cling_to(h)
+			return true
+	return false
+
+
+func _cling_to(hit: Dictionary) -> void:
+	_crawl = Vector3.ZERO
+	_go(State.CLING)
+	_bend_to(hit, 4.0)
+
+
+## Over an edge or into a corner: from this face to that one.
+func _bend_to(hit: Dictionary, speed: float) -> void:
+	var at := player.global_position
+	_bend = {from = at, from_up = _up, to = hit.position, up = hit.normal, t = 0.0,
+		time = clampf(at.distance_to(hit.position) / maxf(speed, 1.5), 0.16, 0.5)}
+
+
+## The surface under her as a whole, from five places: single stones stick out.
+func _face(at: Vector3, f: Vector3, middle: Vector3) -> Vector3:
+	var r := f.cross(_up)
+	var p: Array = []
+	for d: Vector3 in [f, -f, r, -r]:
+		var a := at + _up * BELLY + d * 0.55
+		var h := ray(a, a - _up * (BELLY + 0.7))
+		p.append(h.position if h else null)
+	if p[0] == null or p[1] == null or p[2] == null or p[3] == null:
+		return middle
+	var n: Vector3 = ((p[2] as Vector3) - p[3]).cross((p[0] as Vector3) - p[1]).normalized()
+	if n.dot(_up) < 0.0:
+		n = -n
+	return n if n.dot(_up) > 0.35 else middle
+
+
+func _climb_wall(delta: float, wish: Vector3, running: bool) -> void:
+	var clip := "run" if running else "walk"
+	var speed: float = clips[clip].tempo * SIZE * 0.9
+	var first := player.rig.mode == CameraRig.Mode.FIRST
+	if first:
+		_turn_to(player.rig.yaw, 10.0, delta)
+	elif wish.length() > 0.1:
+		_turn_to(_yaw_of(wish), 9.0, delta)
+	if not _bend.is_empty():
+		_bend.t += delta
+		var u := clampf(_bend.t / _bend.time, 0.0, 1.0)
+		var e := smoothstep(0.0, 1.0, u)
+		_up = _tip(_bend.from_up, _bend.up, e)
+		player.global_position = (_bend.from as Vector3).lerp(_bend.to, e) + _up * 0.15 * sin(PI * u)
+		_play("walk", 0.15, 1.2)
+		if u >= 1.0:
+			_bend = {}
+			_crawl = _arc() * wish * speed
+			if _up.y > STEEP + 0.05:
+				_stand_up()
+		return
+	var want := _arc() * wish * speed
+	_crawl = _crawl.move_toward(want, 30.0 * delta)
+	_crawl -= _up * _crawl.dot(_up)
+	var at := player.global_position
+	var belly := at + _up * BELLY
+	var go := _crawl.length()
+	var d := _crawl / go if go > 0.15 else Vector3.ZERO
+	if d != Vector3.ZERO:
+		var h := ray(belly, belly + d * (0.6 + go * delta))
+		if h and h.normal.dot(d) < -0.35:
+			if _holds(h) and h.normal.y > OVERHANG and h.normal.dot(_up) < 0.8:
+				_bend_to(h, go)
+				return
+			if h.normal.dot(_up) < 0.5: # a ceiling, or something that moves
+				var lip := _over_lip(belly, d)
+				if lip:
+					_bend_to(lip, go)
+					return
+				_crawl = Vector3.ZERO
+				go = 0.0
+	var next := belly + _crawl * delta
+	var under := ray(next, next - _up * (BELLY + 0.6))
+	if _holds(under):
+		var n := _face(under.position, d if d != Vector3.ZERO else _arc() * forward(), under.normal)
+		if n.y < OVERHANG and _crawl.y * signf(n.y - _up.y + 0.001) < 0.0 and d != Vector3.ZERO and n.y < _up.y:
+			var lip := _over_lip(belly, d)
+			if lip:
+				_bend_to(lip, go)
+				return
+			_crawl = Vector3.ZERO # it leans out too far
+		else:
+			at += _crawl * delta
+			at += _up * (under.position - at).dot(_up) * (1.0 - exp(-16.0 * delta))
+			_up = _tip(_up, n, 1.0 - exp(-9.0 * delta))
+	else: # the edge: feel round it
+		var o := next - _up * (BELLY + 0.35) + d * 0.1
+		var round_ := ray(o, o - d * 1.3) if d != Vector3.ZERO else {}
+		if _holds(round_) and round_.normal.y > OVERHANG:
+			_bend_to(round_, go)
+			return
+		_crawl = Vector3.ZERO
+		if not ray(belly, belly - _up * (BELLY + 0.8)):
+			_go(State.AIR) # nothing left to hold on to
+			return
+	player.global_position = at
+	player.velocity = _crawl
+	if go > 0.3:
+		var back := first and wish.dot(forward()) < -0.3
+		_play(clip, 0.18, clampf(_crawl.length() / speed, 0.35, 1.2) * (-1.0 if back else 1.0))
+	else:
+		_play("idle", 0.25)
+	if _up.y > STEEP + 0.08:
+		_stand_up()
+
+
+## Something juts out above her, not too far: the front of it.
+func _over_lip(belly: Vector3, d: Vector3) -> Dictionary:
+	for out: float in [0.5, 0.9, 1.3, 1.7]:
+		var a := belly + _up * out
+		if ray(belly, a):
+			return {}
+		if ray(a, a + d * 1.3):
+			continue
+		for on: float in [0.9, 1.2, 0.7]:
+			var h := ray(a + d * on, a + d * on - _up * (out + 0.3))
+			if _holds(h) and h.normal.y > OVERHANG:
+				return h
+	return {}
+
+
+## Back on ground she can stand on.
+func _stand_up() -> void:
+	player.global_position += Vector3.UP * (0.05 + STAND.x * (1.0 / maxf(_up.y, 0.5) - 1.0))
+	player.velocity = Vector3(_crawl.x, 0.0, _crawl.z)
+	_go(State.GROUND)
+
+
+## Puppet: what is it on? The nearest steep face round its place.
+func _feel_wall(delta: float) -> void:
+	var at := player.global_position
+	var best := ray(at + _up * 0.7, at - _up * 0.6)
+	if best.is_empty() or _up.y > STEEP:
+		var near := INF
+		for i in 16:
+			var d := Vector3.FORWARD.rotated(Vector3.UP, TAU * i / 16.0) + Vector3.DOWN * (0.6 if i % 2 else 0.0)
+			var h := ray(at - d * 0.7, at + d * 0.5)
+			if h and h.normal.y < STEEP and at.distance_to(h.position) < near:
+				near = at.distance_to(h.position)
+				best = h
+	if best:
+		_up = _tip(_up, _face(at, _arc() * forward(), best.normal), 1.0 - exp(-9.0 * delta))
 
 
 func _thread_dir() -> Vector3:
@@ -609,10 +857,16 @@ func _pose(delta: float, tilt: Vector2, look: float, look_point: Vector3, shooti
 	aim.look_weight = lerpf(aim.look_weight, look, k)
 	aim.shoot_weight = shooting
 	aim.slope = _tilt.x
+	if state == State.CLING: # her torso keeps leaning toward the sky
+		aim.slope = clampf(asin(clampf((_arc() * forward()).y, -1.0, 1.0)), -0.9, 0.9)
+	feet.up = _up
 
 
 func _apply_tilt() -> void:
 	basis = Basis(Vector3.UP, PI) * Basis(Vector3.RIGHT, -_tilt.x) * Basis(Vector3.BACK, -_tilt.y)
+	if _up.y < 0.99999:
+		var b := player.body.global_basis.orthonormalized()
+		basis = b.inverse() * _arc() * b * basis
 
 
 ## What is she standing on, for the sound of her feet? A world may tell
@@ -751,4 +1005,12 @@ func _show_remote(delta: float) -> void:
 					_play("rope_idle", 0.3)
 	if last and not last.fixed and state in [State.SHOOTING, State.GLUING]:
 		last.end = aim.tip
-	_pose(delta, tilt, 0.5, look_point, shooting)
+	if state == State.CLING:
+		_feel_wall(delta)
+		if v.length() > 0.4:
+			_play("run" if player.is_sprinting else "walk", 0.18, clampf(v.length() / (clips["run" if player.is_sprinting else "walk"].tempo * SIZE), 0.35, 1.3))
+		else:
+			_play("idle", 0.25)
+	else:
+		_up = _tip(_up, Vector3.UP, 1.0 - exp(-10.0 * delta))
+	_pose(delta, tilt, 0.0 if state == State.CLING else 0.5, look_point, shooting)

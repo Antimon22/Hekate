@@ -44,6 +44,7 @@ class Leg:
 var form: SpiderForm
 var weight := 0.0 ## 0 = the clip alone (in the air, on a thread)
 var want := 1.0
+var up := Vector3.UP ## away from the ground she is on: on a wall, away from the wall
 var legs: Array[Leg] = []
 var sink := 0.0
 var _body := -1
@@ -74,6 +75,11 @@ func _setup(s: Skeleton3D) -> void:
 			legs.append(l)
 
 
+## v without its part away from the ground.
+func _flat(v: Vector3) -> Vector3:
+	return v - up * v.dot(up)
+
+
 func reset() -> void:
 	for l in legs:
 		l.fresh = true
@@ -100,7 +106,7 @@ func _process_modification_with_delta(delta: float) -> void:
 	var inv := world.affine_inverse()
 	var body := s.get_bone_global_pose(_body)
 	var rest_inv := s.get_bone_global_rest(_body).affine_inverse()
-	var speed := Vector2(form.player.velocity.x, form.player.velocity.z).length()
+	var speed := _flat(form.player.velocity).length()
 
 	# Where the clip has the feet, before anything moves.
 	var clip := PackedVector3Array()
@@ -116,7 +122,7 @@ func _process_modification_with_delta(delta: float) -> void:
 	# The body follows the mean height of the feet a little; not into the ground when low.
 	var room := clampf((body.origin.y - 0.45) / 0.6, 0.0, 1.0)
 	sink = lerpf(sink, clampf(low * 0.6, -0.32 * room, 0.12), 1.0 - exp(-7.0 * delta))
-	body.origin += inv.basis * Vector3.UP * sink * weight
+	body.origin += inv.basis * up * sink * weight
 	s.set_bone_global_pose(_body, body)
 
 	var now := body * rest_inv
@@ -146,7 +152,7 @@ func _move(l: Leg, world: Transform3D, hip: Vector3, clip: Vector3, speed: float
 
 	if held:
 		var slack := 0.14 + 0.025 * speed
-		var far := Vector2(l.at.x - floor_at.x - l.off.x, l.at.z - floor_at.z - l.off.z).length()
+		var far := _flat(l.at - floor_at - l.off).length()
 		if not standing:
 			mode = Mode.SWING
 		elif l.at.distance_to(hip) > l.full * _scale * STRETCH or far > slack + 0.2:
@@ -160,26 +166,26 @@ func _move(l: Leg, world: Transform3D, hip: Vector3, clip: Vector3, speed: float
 
 	var place := _plan(l, hip, floor_at) # {} = nothing to stand on
 	var to: Vector3 = place.at if place else _dangle(hip, floor_at, l)
-	l.ground = to.y - floor_at.y
+	l.ground = (to - floor_at).dot(up)
 	var off := to - floor_at
 	if l.fresh:
 		l.off = off
 	else:
 		var k := 1.0 - exp(-24.0 * delta)
-		l.off.x = lerpf(l.off.x, off.x, k)
-		l.off.z = lerpf(l.off.z, off.z, k)
 		# Quickly up, so a foot clears the edge of a step; slower down.
-		l.off.y = lerpf(l.off.y, off.y, 1.0 - exp((-45.0 if off.y > l.off.y else -16.0) * delta))
+		var d := off - l.off
+		var high := d.dot(up)
+		l.off += (d - up * high) * k + up * high * (1.0 - exp((-45.0 if high > 0.0 else -16.0) * delta))
 
 	if mode == Mode.STEP:
 		if l.mode != Mode.STEP:
 			l.t = 0.0
 			l.from = old
 		var u := clampf(l.t / STEP_TIME * (1.0 + 0.1 * speed), 0.0, 1.0) # quicker when she runs
-		l.at = l.from.lerp(to, smoothstep(0.0, 1.0, u)) + Vector3.UP * STEP_LIFT * sin(PI * u)
+		l.at = l.from.lerp(to, smoothstep(0.0, 1.0, u)) + up * STEP_LIFT * sin(PI * u)
 		l.mode = Mode.STEP
 		if not standing:
-			l.left = l.at - (floor_at + l.off + Vector3.UP * lift)
+			l.left = l.at - (floor_at + l.off + up * lift)
 			l.mode = Mode.SWING
 		elif u >= 1.0:
 			_hold(l, place, l.at)
@@ -188,7 +194,7 @@ func _move(l: Leg, world: Transform3D, hip: Vector3, clip: Vector3, speed: float
 	if standing and place and not l.fresh:
 		_hold(l, place, old)
 		return
-	var goal := floor_at + l.off + Vector3.UP * lift
+	var goal := floor_at + l.off + up * lift
 	if l.mode != Mode.SWING and l.mode != Mode.HANG and not l.fresh:
 		l.left = old - goal
 	l.mode = Mode.SWING if place else Mode.HANG
@@ -220,11 +226,11 @@ func _neighbour_steps(l: Leg) -> bool:
 ## The place for a foot that wants to stand at floor_at: there, or closer to the
 ## body, where there is ground the leg reaches without being pulled straight.
 func _plan(l: Leg, hip: Vector3, floor_at: Vector3) -> Dictionary:
-	var out := Vector3(floor_at.x - hip.x, 0.0, floor_at.z - hip.z)
+	var out := _flat(floor_at - hip)
 	var reach := l.full * _scale * COMFORT
 	var wall := form.ray(hip, hip + out)
-	if wall and wall.normal.y < 0.5:
-		out = out.limit_length(maxf(Vector2(wall.position.x - hip.x, wall.position.z - hip.z).length() - 0.08, 0.1))
+	if wall and wall.normal.dot(up) < 0.5:
+		out = out.limit_length(maxf(_flat(wall.position - hip).length() - 0.08, 0.1))
 	var before := -1.0
 	for q: float in INWARD:
 		var g := _ground(hip, out * q, reach)
@@ -247,8 +253,9 @@ func _plan(l: Leg, hip: Vector3, floor_at: Vector3) -> Dictionary:
 		return g
 	# Nothing to stand on: the face below the edge, seen from outside.
 	for down: float in [0.25, 0.5, 0.8]:
-		var a := Vector3(hip.x + out.x, floor_at.y - down, hip.z + out.z)
-		var b := Vector3(form.player.global_position.x, a.y, form.player.global_position.z)
+		var low := up * ((floor_at - hip).dot(up) - down)
+		var a := hip + out + low
+		var b := hip + _flat(form.player.global_position - hip) + low
 		var h := form.ray(a, b)
 		if h and hip.distance_to(h.position) < reach:
 			return {at = h.position, on = h.collider}
@@ -256,17 +263,17 @@ func _plan(l: Leg, hip: Vector3, floor_at: Vector3) -> Dictionary:
 
 
 func _ground(hip: Vector3, out: Vector3, reach: float) -> Dictionary:
-	var a := hip + out + Vector3.UP * 0.1
-	var h := form.ray(a, a + Vector3.DOWN * (reach + 0.1))
-	if h.is_empty() or h.normal.y < 0.4 or hip.distance_to(h.position) > reach:
+	var a := hip + out + up * 0.1
+	var h := form.ray(a, a - up * (reach + 0.1))
+	if h.is_empty() or h.normal.dot(up) < 0.4 or hip.distance_to(h.position) > reach:
 		return {}
 	return {at = h.position, on = h.collider}
 
 
 ## Nothing anywhere: the leg hangs, drawn in.
 func _dangle(hip: Vector3, floor_at: Vector3, l: Leg) -> Vector3:
-	var out := Vector3(floor_at.x - hip.x, 0.0, floor_at.z - hip.z) * 0.6
-	return hip + out + Vector3.DOWN * l.full * _scale * 0.66
+	var out := _flat(floor_at - hip) * 0.6
+	return hip + out - up * l.full * _scale * 0.66
 
 
 # ---------------------------------------------------------------- the leg ----

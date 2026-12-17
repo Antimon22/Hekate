@@ -69,6 +69,14 @@ Aufwand ist grob geschätzt in Arbeitssitzungen.
   bis über die Unterkante. Gebacken mit `erde.py` (bei Tobias: `E:\MonsterFabrik\city_aaa\erde\`) aus `stadt.glb`.
 - `giant/city.gdshader`: jeder Block sein eigenes Stück Textur, Tiefe nahe am Auge (Parallax bis 16 m), gerundete und
   abgestoßene Kanten, Fugen, Schmutzstreifen, nasse Stellen, Moos. Werte je Material: `CITY_MATS` in `gefesselter_gott.gd`.
+- **Umbau nach Tobias' Bildern 3 bis 12 (16.12.2026).** Beim Import: `_cut_landing` (Plattformen über Treppen zurückgeschnitten),
+  `BRIDGES`/`_bridges` (neun Stege von den Podesten zu den Häusern, Brüstung und Seitenrinne dort weg), `_clay` (Lehm in den
+  Fugen der Häuser, nur Bild, nicht Kollision).
+- `blood/`: Teiche in den flachen Gruben (`_ponds`; höchstens 1,55 m unter null, `POND`/`POND_FLOOR` in `mountain.gd`), Rinnsale dorthin
+  (`_runnels`), Wasserfälle an allen offenen Rinnenenden. Farbe und Spiegelung gemeinsam in `blood/wet.gdshaderinc`.
+- `player.smooth_steps` (nur in dieser Welt an): Figur und Kamera gleiten über Stufen. Die Spinne klettert jede Schräge bis
+  senkrecht (Zustand `CLING` in `player/spider/spider_form.gd`). Das Portal zeigt sich nur noch, wenn man es ruft.
+- Tests: `--bridgetest` (alle Stege hin und zurück, Ruckeln auf Treppen), `--walltest=<Ordner>` (Spinne an der Wand).
 - `_arh`-Texturen = Verschattung, Rauheit, Höhe in einem Bild. `giant/tex/rauschen.png` = vier Sorten Rauschen für alle Shader.
 - `giant/rust.gdshader` Ketten, `flesh.gdshader` Innereien und Stumpf, `detail.gdshader` Haut, `detail_vc.gdshader` Schuppen.
 - `plants/meadow.gd`: je Pflanzenart eine MultiMesh-Kachel, rund um die Kamera wiederholt. Der Shader liest Höhe und
@@ -100,3 +108,22 @@ Aufwand ist grob geschätzt in Arbeitssitzungen.
 - Nach Schritt 1 und nach Schritt 4 dem Nutzer Vergleichsbilder zeigen, bevor es weitergeht.
 - Läuft nebenbei ein Godot-Editor, sind die FPS-Werte des Vergleichswerkzeugs zu niedrig: Messungen ohne Editor machen.
 - Nach Änderung an `chunk_import.gd`: `.godot/imported/*.glb-*` löschen und neu importieren.
+
+## Bild 13-15 (2026-12-16)
+
+- **Blood on steps** (`blood/spill.gd`): a stream that would land half on the edge of a step is thrown a little differently so that it lands on it (`_fall`, `_on_edge`). The blood spreads over the treads cell by cell, hangs over the edges, gathers below; drops stick to the fronts. No bowl is dug at a stair (that made the first step too high).
+- **Houses** (`houses/refit.gd` at import, `houses/furniture.gd` at run time): real stair, railing, bedsteads, Poly Haven furniture (CC0, `houses/models/LICENSES.md`). After a change of refit.gd delete `.godot/imported/stadt.glb-*` and import again. Missing boards can still be walked on.
+- **Camera** (`player/camera_rig.gd`): the landing spring runs in small steps; below 13 FPS it threw the camera up.
+- Tests: `--housetest` (33 of 33 stairs, camera at 60 to 4 FPS), `--stairtest` 42/50 (the rest walk past it on purpose), `--bridgetest` 18/18, `--laddertest` 26/27 up and down. Run them with `--profile=main`; otherwise the last chosen figure is used.
+
+## Bild 16-33 (2026-12-17)
+
+- **Wound** (`wound/`): `tools/make_wound.py` closes the gap between skin and guts with a rolling ball and writes `wound.glb` and `wound.bin` (where nothing grows). `chunk_import.gd` `_strip_wound` takes moss and scales off there (mind `mi.transform`: those models are turned). `wound.gd` is `@tool` only because the import uses its class `Bare`.
+- **Hand** (`hand/`): the free hand closes to a fist, bangs and sends out a wave; who stands on it is carried. The little finger is a copy of the ring finger. Sounds: `tools/make_hand_sounds.py` (synthetic, crumbling stone; `fist_bang.wav` is only made if missing).
+- **Doves** (`doves/`, CC0): they circle the halo, sit on it and flee from crows.
+- **Veins** (`veins/`) lie on the walls and pulse. **Caves** (`caves/`): a passage with candles and a cave; `hollows.gd` cuts the skin.
+- **Torches** (`fire/torch_iron.gd`) hang on iron brackets close to the wall.
+- **Bridges** (`bridge_ends.gd`): ends, railings and stairs that were in each other's way; stairs that ended in the air reach the ground.
+- **Loose stones** (`loose_blocks.bin`): stones that hung in the air fall onto the slope at import or are left out.
+- Tests: `--handtest`, `--dovetest` ok; `--bridgetest` 18/18, `--stairtest` 42/50, `--laddertest` 24/25, `--housetest` 33/33. Ten views at 1080p, RTX 4070: 61 to 133 FPS (slowest 09_ivy). Co-op not tested.
+- After a pull on another PC: delete `.godot` and import again.

@@ -25,6 +25,7 @@ var _impacts: Array[Vector3] = [] ## where streams land
 var _wells: Array[Vector3] = [] ## springs
 var _splash: GPUParticles3D
 var _t := 0.0
+var _strips := 0
 var _space: PhysicsDirectSpaceState3D
 var _pools: Array[Vector4] = [] ## xyz + radius, so they do not pile up
 var _rng := RandomNumberGenerator.new()
@@ -32,6 +33,9 @@ var _mountain: Node
 var _hollows: Array = [] ## [centre, radius] of the lakes lying in the ground
 var wounds: Array = [] ## [position, outward] of the arm veins (for the pictures)
 var _drop_mesh: Mesh
+var _spill: RefCounted ## lays the blood over steps
+var _spills: Array = [] ## [where, how far]: laid out once the ground is dug
+var _not: Array[RID] = [] ## what the rays pass through
 var stats := {"beds": 0, "chutes": 0, "falls": 0, "springs": 0, "pools": 0, "veins": 0, "guts": 0, "vessels": 0}
 
 
@@ -57,18 +61,23 @@ func _ready() -> void:
 	dm.radial_segments = 6
 	dm.rings = 3
 	var dmat := StandardMaterial3D.new()
-	dmat.albedo_color = Color(0.4, 0.0, 0.0)
-	dmat.roughness = 0.45
-	dmat.metallic_specular = 0.12 # the bright morning sky turned the drops pink
+	dmat.albedo_color = Color(0.36, 0.01, 0.012)
+	dmat.roughness = 0.2
+	dmat.metallic_specular = 0.3 # the bright morning sky turned the drops pink
 	dmat.disable_ambient_light = true
 	dmat.emission_enabled = true
-	dmat.emission = Color(0.16, 0.0, 0.0)
+	dmat.emission = Color(0.1, 0.0, 0.0)
 	dm.material = dmat
 	_drop_mesh = dm
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	_space = get_world_3d().direct_space_state
 	_mountain = get_parent().get_node("Mountain")
+	for body: CollisionObject3D in get_tree().get_nodes_in_group("furniture"):
+		_not.append(body.get_rid()) # the blood does not climb the tables
+	if is_instance_valid(FX.player):
+		_not.append((FX.player as Player).get_rid())
+	_spill = preload("res://worlds/monster/blood/spill.gd").new(self)
 	_falls.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_ripples = preload("res://worlds/monster/blood/ripples.gd").new()
 	_ripples.materials = [_flow_mat, _pool_mat] as Array[ShaderMaterial]
@@ -93,10 +102,18 @@ func _ready() -> void:
 	_chutes(chutes, beds)
 	_arm_veins(giant)
 	_strand_blood(giant)
+	var runnels := _runnels()
 	# Bowls in the ground under the lakes, then the lakes into them.
 	_mountain.dig(_hollows)
 	for h: Array in _hollows:
 		_level_lake(h[0], h[1])
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	for s: Array in _spills:
+		_spill.pour(s[0], s[1])
+	_ponds()
+	for r: PackedVector3Array in runnels:
+		_runnel(r)
 	for pair: Array in [[_near, _flow_mat, true], [_far, _flow_mat, false], [_pool_near, _pool_mat, true], [_pool_far, _pool_mat, false]]:
 		for key: Vector3i in pair[0]:
 			_commit(pair[0][key], pair[1], (Vector3(key) + Vector3.ONE * 0.5) * CHUNK, pair[2])
@@ -140,6 +157,7 @@ func _tool(set_: Dictionary, at: Vector3) -> SurfaceTool:
 	if not set_.has(key):
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st.set_color(Color(0.5, 0.5, 0.0)) # every vertex needs one, or spill.gd's are refused
 		set_[key] = st
 	return set_[key]
 
@@ -264,6 +282,13 @@ func _channels(beds: Array[Dictionary]) -> void:
 						if j / 2 != i / 2 and Vector2(ends[i].x - ends[j].x, ends[i].z - ends[j].z).length() < 1.0 and absf(ends[i].y - ends[j].y) < 0.8:
 							list.append(j)
 		near.append(list)
+	# An end is open if no piece goes on past it. (The last piece of a channel can
+	# be so short that the end before it lies close by too.)
+	var open: Array[bool] = []
+	for i in ends.size():
+		var out := _outward(ends, i)
+		open.append((near[i] as Array).all(func(j: int) -> bool:
+			return (ends[j] - ends[i]).dot(out) < 0.3 and (ends[j ^ 1] - ends[i]).dot(out) < 0.3))
 	# Outlets: open ends with a drop below just past them.
 	var dist := PackedFloat32Array()
 	dist.resize(ends.size())
@@ -271,7 +296,7 @@ func _channels(beds: Array[Dictionary]) -> void:
 	var queue: Array[int] = []
 	var outlets: Array[int] = []
 	for i in ends.size():
-		if not (near[i] as Array).is_empty():
+		if not open[i]:
 			continue
 		var out := _outward(ends, i)
 		var past := ends[i] + out * 0.9
@@ -320,7 +345,7 @@ func _channels(beds: Array[Dictionary]) -> void:
 		_fall(ends[i] + Vector3.UP * LIFT, out * 1.8, 0.95)
 	var springs: Array[Vector3] = []
 	for i in ends.size():
-		if not (near[i] as Array).is_empty() or outlets.has(i):
+		if not open[i] or not (near[i] as Array).is_empty() or outlets.has(i):
 			continue
 		# A head: the channel's other end is not higher than this one.
 		if ends[i ^ 1].y > ends[i].y + 0.05:
@@ -339,8 +364,12 @@ func _outward(ends: Array[Vector3], i: int) -> Vector3:
 
 func _strip(a: Vector3, b: Vector3, width: float, start: float, speed: float) -> void:
 	var side := (b - a).cross(Vector3.UP).normalized() * width * 0.5
+	_strips += 1 # (where pieces lie over each other, one must be the upper one)
+	a.y += 0.004 * (_strips % 4)
+	b.y += 0.004 * (_strips % 4)
 	var len := a.distance_to(b)
 	var mid := (a + b) * 0.5
+	var dir := Color((b - a).normalized().x * 0.5 + 0.5, (b - a).normalized().z * 0.5 + 0.5, 0.0)
 	for fine: bool in [true, false]:
 		var st := _tool(_near if fine else _far, mid)
 		var nx := 8 if fine else 1
@@ -353,6 +382,7 @@ func _strip(a: Vector3, b: Vector3, width: float, start: float, speed: float) ->
 					var v := float(j + c.y) / ny
 					q.append([a.lerp(b, v) + side * (u * 2.0 - 1.0), Vector2(u, start + len * v)])
 				for k: int in [0, 2, 1, 1, 2, 3]:
+					st.set_color(dir)
 					st.set_uv(q[k][1])
 					st.set_uv2(Vector2(speed, 0.0))
 					st.add_vertex(q[k][0])
@@ -390,21 +420,24 @@ func _ribbon(path: PackedVector3Array, width: float, speed: float) -> void:
 		var n := maxi(int(ceil(path[i].distance_to(path[i - 1]) / 0.22)), 1)
 		for k in n:
 			pts.append(path[i - 1].lerp(path[i], float(k + 1) / n))
-	const SIDES := 9
+	const SIDES := 14
+	# It leaves the channel as a flat sheet and draws together while it falls.
+	var level := (path[1] - path[0]) * Vector3(1, 0, 1)
+	var x := level.cross(Vector3.UP).normalized() if level.length() > 0.01 else Vector3.RIGHT
 	var along := 0.0
 	var prev: Array = []
 	for i in pts.size():
 		var dir := (pts[mini(i + 1, pts.size() - 1)] - pts[maxi(i - 1, 0)]).normalized()
-		var x := dir.cross(Vector3.FORWARD if absf(dir.z) < 0.9 else Vector3.RIGHT).normalized()
-		var y := dir.cross(x)
+		var y := dir.cross(x).normalized()
 		if i > 0:
 			along += pts[i].distance_to(pts[i - 1])
 		var r := width * 0.32 * lerpf(1.0, 0.5, minf(along / 14.0, 1.0))
 		r *= 1.0 + 0.7 * smoothstep(pts.size() - 4.0, pts.size() - 1.0, i) # spreads where it lands
+		var round_ := smoothstep(0.1, 1.9, along)
 		var now: Array = []
 		for s in SIDES + 1:
 			var a := TAU * s / SIDES
-			now.append([pts[i] + (x * cos(a) + y * sin(a)) * r, Vector2(float(s) / SIDES, along)])
+			now.append([pts[i] + x * cos(a) * r * lerpf(1.45, 1.0, round_) + y * sin(a) * r * lerpf(0.16, 1.0, round_), Vector2(float(s) / SIDES, along)])
 		if i > 0:
 			for s in SIDES:
 				var q: Array = [prev[s], prev[s + 1], now[s], now[s + 1]]
@@ -415,13 +448,11 @@ func _ribbon(path: PackedVector3Array, width: float, speed: float) -> void:
 		prev = now
 
 
-## Pour from `from` with a starting velocity until it hits something; a small
-## lake where it lands.
-func _fall(from: Vector3, vel: Vector3, width: float) -> void:
+## The way of a stream from `from`: [points, what it hits ({} = nothing)].
+func _throw(from: Vector3, vel: Vector3) -> Array:
 	var path := PackedVector3Array([from - vel.normalized() * 0.15, from])
 	var p := from
 	var v := vel
-	var landed := {}
 	for i in 200:
 		var dt := clampf(1.2 / maxf(v.length(), 1.0), 0.03, 0.22)
 		v += Vector3.DOWN * 9.8 * dt
@@ -429,12 +460,63 @@ func _fall(from: Vector3, vel: Vector3, width: float) -> void:
 		var hit := _ray(p, q)
 		if not hit.is_empty() and from.y - hit.position.y > 0.4:
 			path.append(hit.position + Vector3.UP * 0.05)
-			landed = hit
-			break
+			return [path, hit]
 		p = q
 		path.append(p)
 		if p.y < -20.0:
 			break
+	return [path, {}]
+
+
+## Does the whole stream land on one flat piece of stone, not half beside it?
+func _lands_well(hit: Dictionary, r: float) -> bool:
+	if hit.is_empty() or hit.normal.y < 0.85 or _mountain.is_ground(hit.collider):
+		return false
+	for k in 6:
+		var rim: Vector3 = hit.position + Vector3.RIGHT.rotated(Vector3.UP, TAU * k / 6.0) * r
+		var at := _ray(rim + Vector3.UP * 0.3, rim + Vector3.DOWN * 0.3)
+		if at.is_empty() or absf(at.position.y - hit.position.y) > 0.09:
+			return false
+	return true
+
+
+## Does it land half on, half beside a step? (Plain earth is fine as it is.)
+func _on_edge(hit: Dictionary, r: float) -> bool:
+	if not _mountain.is_ground(hit.collider):
+		return not _lands_well(hit, r)
+	for k in 8:
+		var rim: Vector3 = hit.position + Vector3.RIGHT.rotated(Vector3.UP, TAU * k / 8.0) * r * 1.6
+		var at := _ray(rim + Vector3.UP * 0.5, rim + Vector3.DOWN * 0.3)
+		if not at.is_empty() and not _mountain.is_ground(at.collider):
+			return true
+	return false
+
+
+## Pour from `from` with a starting velocity until it hits something; a small
+## lake where it lands.
+func _fall(from: Vector3, vel: Vector3, width: float) -> void:
+	var way := _throw(from, vel)
+	if not way[1].is_empty() and _on_edge(way[1], width * 0.18):
+		# Half on the edge of a step: thrown a little differently it lands on it,
+		# best of all so high up that it has steps to run down.
+		var best := 2.6
+		var first := way
+		for i in 15 * 15:
+			var k := 0.8 + (i % 15) * 0.05
+			@warning_ignore("integer_division")
+			var turn := (i / 15 - 7) * 0.075
+			var other := _throw(from, (Vector3(vel.x, 0, vel.z) * k).rotated(Vector3.UP, turn) + Vector3.UP * vel.y)
+			if not _lands_well(other[1], width * 0.18):
+				continue
+			var rise: float = other[1].position.y - first[1].position.y
+			var off := (other[1].position as Vector3).distance_to(first[1].position) - (1.3 if rise > 0.3 and rise < 1.2 else 0.0)
+			if off < best:
+				best = off
+				way = other
+		if way != first:
+			stats["moved"] = stats.get("moved", 0) + 1
+	var path: PackedVector3Array = way[0]
+	var landed: Dictionary = way[1]
 	if path.size() < 3:
 		return
 	stats.falls += 1
@@ -442,8 +524,10 @@ func _fall(from: Vector3, vel: Vector3, width: float) -> void:
 	_drops(from, 8, 0.6, width * 0.3)
 	if not landed.is_empty():
 		var height := from.y - (landed.position as Vector3).y
-		_lake(landed.position, clampf(1.2 + height * 0.09, 1.2, 5.0))
+		var radius := clampf(1.2 + height * 0.09, 1.2, 5.0)
+		_lake(landed.position, radius)
 		_drops(landed.position + Vector3.UP * 0.1, 44, 2.6, width * 0.5)
+		_drops(landed.position + Vector3.UP * 0.08, 36, 3.4, width * 0.4, 74.0, 1.7) # flat and wide, in lumps
 		_impacts.append(landed.position)
 
 
@@ -459,35 +543,7 @@ func _lake(at: Vector3, radius: float) -> void:
 	if not under.is_empty() and _mountain.is_ground(under.collider) and (under.normal as Vector3).y > 0.85:
 		_hollows.append([under.position, radius])
 		return
-	var lift := 0.05 + _rng.randf() * 0.03
-	for fine: bool in [true, false]:
-		var rings := maxi(int(radius / 0.22), 8) if fine else 5
-		var spokes := 56 if fine else 24
-		var pts := []
-		for r in rings + 1:
-			var row := []
-			for s in spokes:
-				var a := TAU * s / spokes
-				var uv := Vector2(cos(a), sin(a)) * float(r) / rings
-				var p := at + Vector3(uv.x, 0.0, uv.y) * radius
-				var hit := _ray(Vector3(p.x, at.y + 0.9, p.z), Vector3(p.x, at.y - 1.2, p.z))
-				# No ground here (an edge): the lake ends.
-				var y: float = hit.position.y if not hit.is_empty() else NAN
-				row.append([Vector3(p.x, y + lift, p.z), uv])
-				if fine and r % 3 == 0 and r < rings * 2 / 3 and not is_nan(y):
-					_wet_at(Vector3(p.x, y + lift, p.z))
-			pts.append(row)
-		var st := _tool(_pool_near if fine else _pool_far, at)
-		for r in rings:
-			for s in spokes:
-				var q: Array = [pts[r][s], pts[r][(s + 1) % spokes], pts[r + 1][s], pts[r + 1][(s + 1) % spokes]]
-				for tri: Array in [[0, 2, 1], [1, 2, 3]]:
-					if tri.any(func(k: int) -> bool: return is_nan(q[k][0].y)):
-						continue
-					for k: int in tri:
-						st.set_uv(q[k][1])
-						st.set_uv2(Vector2(radius, 0.0))
-						st.add_vertex(q[k][0])
+	_spills.append([at, clampf(radius, 1.6, 3.0)])
 
 
 ## A level pool filling a bowl of the ground.
@@ -513,33 +569,137 @@ func _level_lake(at: Vector3, radius: float) -> void:
 					_wet_at(q[0][0])
 
 
+## The wide hollows of the ground, filled: the shore is where the ground comes up.
+func _ponds() -> void:
+	var y: float = _mountain.POND
+	for box: Rect2 in _mountain.basins:
+		for fine: bool in [true, false]:
+			var step := 0.5 if fine else 1.0
+			var deep := {} # corner -> metres of blood over the ground
+			var nx := int(ceil(box.size.x / step))
+			var nz := int(ceil(box.size.y / step))
+			for j in nz + 1:
+				for i in nx + 1:
+					deep[Vector2i(i, j)] = y - _mountain.get_height(box.position.x + i * step, box.position.y + j * step)
+			for j in nz:
+				for i in nx:
+					var c: Array[Vector2i] = [Vector2i(i, j), Vector2i(i + 1, j), Vector2i(i, j + 1), Vector2i(i + 1, j + 1)]
+					if c.all(func(k: Vector2i) -> bool: return deep[k] <= 0.0):
+						continue
+					var st := _tool(_pool_near if fine else _pool_far, Vector3(box.position.x + (i + 0.5) * step, y, box.position.y + (j + 0.5) * step))
+					for k: int in [0, 1, 2, 1, 3, 2]:
+						st.set_uv(Vector2(deep[c[k]], 0.0))
+						st.set_uv2(Vector2(1.0, 2.0))
+						st.add_vertex(Vector3(box.position.x + c[k].x * step, y, box.position.y + c[k].y * step))
+					if fine and i % 2 == 0 and j % 2 == 0 and deep[c[0]] > 0.05:
+						_wet_at(Vector3(box.position.x + i * step, y, box.position.y + j * step))
+
+
+## From the lakes near a pond the blood runs on into it: winding lines over the ground.
+func _runnels() -> Array:
+	var out: Array = []
+	var spots: Array[Vector3] = [] # well inside the ponds
+	for box: Rect2 in _mountain.basins:
+		for j in int(box.size.y):
+			for i in int(box.size.x):
+				var p := Vector3(box.position.x + i, _mountain.POND, box.position.y + j)
+				if _mountain.get_height(p.x, p.z) < _mountain.POND - 0.25:
+					spots.append(p)
+	for h: Array in _hollows:
+		var from: Vector3 = h[0]
+		if from.y > 1.5:
+			continue
+		var to := Vector3.INF
+		for p: Vector3 in spots:
+			if from.distance_to(p) < from.distance_to(to):
+				to = p
+		if to == Vector3.INF or from.distance_to(to) > 46.0:
+			continue
+		var d := (to - from) * Vector3(1, 0, 1)
+		var side := d.normalized().cross(Vector3.UP)
+		for bend: float in [0.0, 3.0, -3.0, 6.0, -6.0, 10.0, -10.0]: # round what stands in the way
+			var path := PackedVector3Array()
+			var n := int(d.length() / 0.4)
+			var free := true
+			for i in n + 1:
+				var u := float(i) / n
+				var ease_ := sin(PI * u)
+				var p := from + d * u + side * ease_ * (bend + 1.3 * sin(u * d.length() * 0.33 + from.x) + 0.5 * sin(u * d.length() * 0.9))
+				p.y = _mountain.get_height(p.x, p.z)
+				if p.y < _mountain.POND - 0.1:
+					break
+				path.append(p)
+				if u > 0.1:
+					var hit := _ray(p + Vector3.UP * 2.0, p + Vector3.DOWN * 0.5)
+					if not hit.is_empty() and not _mountain.is_ground(hit.collider):
+						free = false
+						break
+			if free and path.size() > 4:
+				out.append(path)
+				break
+	stats["runnels"] = out.size()
+	_mountain.keep_bare = out
+	return out
+
+
+func _runnel(path: PackedVector3Array) -> void:
+	var along := 0.0
+	var before: Array = []
+	for i in path.size():
+		var d := (path[mini(i + 1, path.size() - 1)] - path[maxi(i - 1, 0)]) * Vector3(1, 0, 1)
+		var side := d.normalized().cross(Vector3.UP)
+		var w := 0.34 + 0.16 * sin(i * 0.31 + path[0].x) + 0.1 * sin(i * 0.83)
+		var dir := Color(d.normalized().x * 0.5 + 0.5, d.normalized().z * 0.5 + 0.5, 0.0)
+		var row: Array = []
+		for k in 5:
+			var u := k / 4.0
+			var p := path[i] + side * (u * 2.0 - 1.0) * w
+			p.y = _mountain.get_height(p.x, p.z)
+			# Over the lip of the bowl it comes from, and into the pond.
+			p.y = maxf(maxf(_mountain.pressed_height(p), p.y - 0.25) + 0.05 * (1.0 - pow(absf(u * 2.0 - 1.0), 3.0)) + 0.012, _mountain.POND + 0.003)
+			row.append([p, Vector2(u, along)])
+		if i > 0:
+			for set_: Dictionary in [_near, _far]:
+				var st := _tool(set_, path[i])
+				for k in 4:
+					var q: Array = [before[k], before[k + 1], row[k], row[k + 1]]
+					for c: int in [0, 1, 2, 1, 3, 2]:
+						st.set_color(dir)
+						st.set_uv(q[c][1])
+						st.set_uv2(Vector2(0.5, 0.0))
+						st.add_vertex(q[c][0])
+			along += path[i].distance_to(path[i - 1])
+		before = row
+		_wet_at(path[i])
+
+
 ## Blood welling up, again and again.
 func _spring(at: Vector3) -> void:
 	stats.springs += 1
-	var dome := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.45
-	sm.height = 0.4
-	dome.mesh = sm
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.3, 0.0, 0.004)
-	m.roughness = 0.1
-	m.emission_enabled = true
-	m.emission = Color(0.12, 0.0, 0.0)
-	dome.material_override = m
-	dome.position = at
-	dome.visibility_range_end = 120.0
-	add_child(dome)
-	var tw := dome.create_tween().set_loops()
-	var t := _rng.randf_range(0.5, 0.8)
-	tw.tween_property(dome, "scale", Vector3(1.12, 1.5, 1.12), t).set_trans(Tween.TRANS_SINE)
-	tw.tween_property(dome, "scale", Vector3(0.95, 0.7, 0.95), t).set_trans(Tween.TRANS_SINE)
+	var radius := 0.52
+	for fine: bool in [true, false]:
+		var st := _tool(_pool_near if fine else _pool_far, at)
+		var rings := 9 if fine else 4
+		var spokes := 28 if fine else 12
+		for r in rings:
+			for k in spokes:
+				var q: Array = []
+				for c: Vector2i in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1)]:
+					q.append(Vector2.from_angle(TAU * (k + c.x) / spokes) * float(r + c.y) / rings)
+				for c: int in [0, 1, 2, 1, 3, 2]:
+					st.set_uv(q[c])
+					st.set_uv2(Vector2(radius, 3.0))
+					st.add_vertex(at + Vector3(q[c].x * radius, 0.012, q[c].y * radius))
 	_wells.append(at)
-	_drops(at + Vector3.UP * 0.1, 36, 2.4, 0.12)
+	_drops(at + Vector3.UP * 0.12, 7, 1.5, 0.08)
 
 
-func _drops(at: Vector3, amount: int, speed: float, spread: float) -> void:
+func _drops(at: Vector3, amount: int, speed: float, spread: float, wide := 45.0, size := 1.0) -> void:
 	var p := _make_drops(amount, speed, spread)
+	var pm := p.process_material as ParticleProcessMaterial
+	pm.spread = wide
+	pm.scale_min *= size
+	pm.scale_max *= size
 	p.position = at
 	add_child(p)
 
@@ -585,8 +745,7 @@ func _make_drops(amount: int, speed: float, spread: float) -> GPUParticles3D:
 
 func _ray(a: Vector3, b: Vector3) -> Dictionary:
 	var q := PhysicsRayQueryParameters3D.create(a, b, 1)
-	if is_instance_valid(FX.player):
-		q.exclude = [(FX.player as Player).get_rid()]
+	q.exclude = _not
 	return _space.intersect_ray(q)
 
 
@@ -680,6 +839,15 @@ func _strand_blood(giant: GefesselterGott) -> void:
 		_fall(at, Vector3(out.x, 0.0, out.z).normalized() * 1.0, width)
 		stats["guts" if s.kind == "gut" else "vessels"] += 1
 	_gut_rim(giant)
+	for d: Array in get_parent().get_node("Wound").drips:
+		var away: Vector3 = d[1] * Vector3(1, 0, 1)
+		var from: Vector3 = d[0] + d[1] * 0.1
+		var lands: Dictionary = _throw(from, away.normalized() * 0.5)[1]
+		if not lands.is_empty() and _mountain.is_ground(lands.collider):
+			_fall(from, away.normalized() * 0.5, _rng.randf_range(0.3, 0.8))
+			stats["guts"] += 1
+		else:
+			_drops(from, 10, 0.5, 0.4) # only drips onto his own flesh
 
 
 ## All round the heap of guts: blood runs from the outermost loops and gathers

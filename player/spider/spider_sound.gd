@@ -150,7 +150,7 @@ func _thread_sounds() -> void:
 
 ## Standing about she lets herself be heard: clicks, a giggle, a breath, rarely a hiss.
 func _now_and_then(delta: float) -> void:
-	if form.state not in [SpiderForm.State.GROUND, SpiderForm.State.THREAD]:
+	if form.state not in [SpiderForm.State.GROUND, SpiderForm.State.THREAD, SpiderForm.State.CLING]:
 		return
 	_quiet -= delta * (1.0 if _clip in ["idle", "crouch", "rope_idle"] else 0.45)
 	if _quiet <= 0.0:

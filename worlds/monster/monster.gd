@@ -1,7 +1,7 @@
 extends Node3D
 ## City of Life: the bound god on a crumbled mountain above a sea of cloud. You arrive at the
-## foot of the stairs that lead up to the city on his arm; the door back to
-## the lobby stands there.
+## foot of the stairs that lead up to the city on his arm. K calls the door back to
+## the lobby (HomeKey).
 
 ## Where you arrive and which way you look (0 = toward -Z).
 const SPAWN := Vector3(-58.5, 3.0, -9.0)
@@ -23,6 +23,7 @@ func _ready() -> void:
 	var look := preload("res://worlds/monster/look.gd").new()
 	look.name = "Look"
 	add_child(look)
+	player.smooth_steps = true
 	player.floor_snap_length = 0.75 # stay on the steps on the way down
 	var mountain := preload("res://worlds/monster/mountain/mountain.gd").new()
 	mountain.name = "Mountain"
@@ -36,10 +37,22 @@ func _ready() -> void:
 	torches.name = "Torches"
 	torches.giant = giant
 	add_child(torches)
+	var caves := preload("res://worlds/monster/caves/caves.gd").new()
+	caves.name = "Caves"
+	add_child(caves)
+	var doves := preload("res://worlds/monster/doves/doves.gd").new()
+	doves.name = "Doves"
+	add_child(doves)
 	ladders = preload("res://worlds/monster/ladders.gd").new()
 	ladders.name = "Ladders"
 	ladders.player = player
 	add_child(ladders)
+	var furniture := preload("res://worlds/monster/houses/furniture.gd").new()
+	furniture.name = "Furniture"
+	add_child(furniture)
+	var wound := preload("res://worlds/monster/wound/wound.gd").new()
+	wound.name = "Wound"
+	add_child(wound)
 	var blood := preload("res://worlds/monster/blood/blood.gd").new()
 	blood.name = "Blood"
 	add_child(blood)
@@ -60,6 +73,14 @@ func _ready() -> void:
 		add_child(perf)
 	if "--laddertest" in OS.get_cmdline_user_args():
 		add_child(preload("res://worlds/monster/ladder_tests.gd").new())
+	if "--handtest" in OS.get_cmdline_user_args():
+		add_child(preload("res://worlds/monster/hand/hand_tests.gd").new())
+	if "--dovetest" in OS.get_cmdline_user_args():
+		add_child(preload("res://worlds/monster/doves/dove_tests.gd").new())
+	if "--bridgetest" in OS.get_cmdline_user_args():
+		add_child(preload("res://worlds/monster/bridge_tests.gd").new())
+	if "--housetest" in OS.get_cmdline_user_args():
+		add_child(preload("res://worlds/monster/houses/house_tests.gd").new())
 	if "--stairtest" in OS.get_cmdline_user_args():
 		add_child(preload("res://worlds/monster/stair_tests.gd").new())
 	for a in OS.get_cmdline_user_args():
@@ -77,21 +98,13 @@ func _ready() -> void:
 			add_child(t)
 
 
-## The door back and the player in front of it, on whatever is under SPAWN.
+## The player on whatever is under SPAWN. No door stands here: K calls one (HomeKey).
 func _place() -> void:
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	var q := PhysicsRayQueryParameters3D.create(SPAWN + Vector3.UP * 4.0, SPAWN + Vector3.DOWN * 20.0, 1)
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	_spawn = (hit.position if not hit.is_empty() else SPAWN) + Vector3.UP * 0.05
-	var fwd := Vector3(-sin(SPAWN_YAW), 0.0, -cos(SPAWN_YAW))
-	var door := HouseDoor.new()
-	door.name = "DoorBack"
-	door.target = "lobby"
-	door.glow = Color(0.45, 0.62, 1.0)
-	door.position = _spawn - fwd * 2.4
-	door.rotation.y = SPAWN_YAW + PI # its front looks the way you do
-	add_child(door)
 	_to_spawn()
 
 
@@ -109,7 +122,7 @@ func _physics_process(delta: float) -> void:
 		ladders.let_go()
 		_to_spawn()
 		return
-	if ladders.climbing():
+	if ladders.climbing() or (player.form and player.form.clinging()):
 		return
 	_climb_step(delta)
 
@@ -150,6 +163,7 @@ func _climb_step(delta: float) -> void:
 		return # no headroom, or a wall above the edge
 	player.global_position += up + dir * 0.12
 	player.velocity.y = 0.0
+	player.stepped()
 
 
 ## Joined on top of another player (both arrive at the door): step aside.

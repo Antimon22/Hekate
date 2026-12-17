@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode cull_disabled;
 #include "strands.gdshaderinc"
 #include "motion.gdshaderinc"
+#include "hand.gdshaderinc"
 #include "surface.gdshaderinc"
 // Vertex-coloured parts (scales, sinews): colour from the mesh, surface structure from a world-space rock detail layer.
 uniform sampler2D detail_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -15,13 +16,15 @@ uniform sampler2D noise_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float moss_amount = 0.6;
 varying vec3 wpos;
 varying vec3 wnrm;
+varying vec4 turn;
 void vertex() {
 	VERTEX += strand_offset(UV2, MODEL_MATRIX);
-	if (UV2.y < 0.5) {
-		VERTEX += inverse(mat3(MODEL_MATRIX)) * giant_motion((MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz);
-	}
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wnrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	turn = vec4(0.0, 0.0, 0.0, 1.0);
+	if (UV2.y < 0.5) {
+		giant_move(MODEL_MATRIX, VERTEX, NORMAL, TANGENT, BINORMAL, turn);
+	}
 }
 vec4 tri(sampler2D t, vec3 p, vec3 w, float s) {
 	vec3 q = p / s;
@@ -45,7 +48,7 @@ void fragment() {
 	col = mix(col, mix(vec3(0.035, 0.05, 0.012), vec3(0.17, 0.19, 0.05), small.b * 0.6 + da * 0.5), m);
 	vec3 bend = (tri_bend(detail_n, wpos / tile_big, w) * 1.2 + tri_bend(detail_n, wpos / tile_small, w)) * k;
 	ALBEDO = col;
-	NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(bend, 0.0)).xyz);
+	NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(turned(normalize(turn), bend), 0.0)).xyz);
 	ROUGHNESS = mix(mix(rough, 0.38, gloss * 0.7), 0.95, m);
 	SPECULAR = 0.45;
 }

@@ -7,6 +7,7 @@ render_mode cull_disabled, depth_draw_opaque;
 uniform sampler2D leaf : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 
 #include "../giant/motion.gdshaderinc"
+#include "../giant/hand.gdshaderinc"
 
 varying vec3 tone;
 varying vec3 here;
@@ -18,7 +19,8 @@ void vertex() {
 	float loose = UV.x < 0.0 ? 0.0 : clamp(length(UV - 0.5) * 1.6, 0.0, 1.0);
 	VERTEX.x += sin(TIME * 1.7 + w.x * 0.9 + w.y * 1.3) * 0.045 * loose;
 	VERTEX.z += sin(TIME * 1.3 + w.z * 1.1 + w.y * 0.7) * 0.045 * loose;
-	VERTEX += inverse(mat3(MODEL_MATRIX)) * giant_motion(w);
+	vec4 turn;
+	giant_move(MODEL_MATRIX, VERTEX, NORMAL, TANGENT, BINORMAL, turn);
 }
 
 void fragment() {
