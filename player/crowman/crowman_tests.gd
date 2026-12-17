@@ -11,6 +11,7 @@ var lamp: OmniLight3D
 var _side := Vector3(1.0, 0.25, 0.0)
 var _dist := 3.4
 var _aim := 1.0
+var _shift := Vector3.ZERO ## looks toward the sitting crows
 
 
 func _ready() -> void:
@@ -26,7 +27,7 @@ func _wait(t: float) -> void:
 func _process(_d: float) -> void:
 	if cam and FX.player and is_instance_valid(FX.player):
 		var p: Node3D = FX.player.body
-		var at := p.global_position + Vector3.UP * _aim
+		var at := p.global_position + Vector3.UP * _aim + _shift
 		cam.global_position = at + (p.global_basis * _side).normalized() * _dist * (1.9 if OS.has_feature("movie") else 1.0)
 		cam.look_at(at)
 
@@ -205,6 +206,22 @@ func _life(p: Player) -> void:
 	var b := f.blinks
 	await _wait(6.0)
 	print("[crowman] blinks in 6 s: %d, winks %d" % [f.blinks - b, f.winks])
+	_dist = 3.4
+	_aim = 1.0
+	_side = Vector3(1, 0.1, -0.15)
+	await _hold("", 2.0)
+	await _hold("move_forward", 3.0)
+	await _hold("sprint", 3.0)
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+	await _wait(0.5)
+	await _hold("jump", 1.2)
+	Input.action_release("jump")
+	await _hold("crouch", 0.6)
+	await _hold("move_forward", 4.0)
+	Input.action_release("move_forward")
+	Input.action_release("crouch")
+	await _hold("", 1.0)
 	# Two crows.
 	_dist = 4.2
 	_aim = 1.9
@@ -223,7 +240,8 @@ func _life(p: Player) -> void:
 		var line := []
 		var close := false
 		var sit := false
-		var mid := Vector3.ZERO
+		var mid := Vector3.ZERO ## of those that sit
+		var down := 0
 		for v in body.visitors:
 			if is_instance_valid(v):
 				var off: Vector3 = v.global_position - p.global_position
@@ -231,15 +249,27 @@ func _life(p: Player) -> void:
 				seen[v.state] = true
 				close = close or off.length() < 14.0
 				sit = sit or v.state in [CrowVisitor.State.LAND, CrowVisitor.State.SIT]
-				mid += off
+				if v.state in [CrowVisitor.State.LAND, CrowVisitor.State.SIT]:
+					mid += off
+					down += 1
 		# While they sit: from beyond them, so that they and he are in the picture.
-		if sit and not seen.has("view"):
-			seen["view"] = true
-			view = p.body.global_basis.inverse() * Vector3(mid.x, 0.0, mid.z).normalized() + Vector3.UP * 0.3
+		mid /= maxf(down, 1.0)
+		if sit and seen.get("view", 0) != down:
+			seen["view"] = down
+			for deg: float in [0.0, 25.0, -25.0, 50.0, -50.0, 75.0, -75.0, 100.0, -100.0]: # nothing in the way
+				var d := Vector3(mid.x, 0.0, mid.z).normalized().rotated(Vector3.UP, deg_to_rad(deg)) + Vector3.UP * 0.3
+				var from := p.global_position + Vector3.UP * 0.8
+				var q := PhysicsRayQueryParameters3D.create(from, from + d.normalized() * 8.0)
+				q.exclude = [p.get_rid()]
+				view = p.body.global_basis.inverse() * d
+				if p.get_world_3d().direct_space_state.intersect_ray(q).is_empty():
+					break
 		var tw := create_tween().set_parallel()
 		tw.tween_property(self, "_side", view if sit else wide, 1.2)
-		tw.tween_property(self, "_aim", 0.5 if sit else 1.9, 1.2)
-		tw.tween_property(self, "_dist", 4.4 if sit else 4.6, 1.2)
+		tw.tween_property(self, "_shift", mid * 0.5, 1.2)
+		tw.tween_property(cam, "fov", 58.0 if sit else 52.0, 1.2)
+		tw.tween_property(self, "_aim", 0.7 if sit else 1.9, 1.2)
+		tw.tween_property(self, "_dist", 3.4 if sit else 4.4, 1.2)
 		if fmod(t, 1.0) == 0.0:
 			print("[crowman] visit %.0f: %s" % [t, line])
 		if n < 50 and close:
@@ -248,19 +278,3 @@ func _life(p: Player) -> void:
 		await _wait(0.5)
 		t += 0.5
 	print("[crowman] visit over after %.0f s; states seen %s" % [t, seen.keys().filter(func(k): return k is int)])
-	_dist = 3.4
-	_aim = 1.0
-	_side = Vector3(1, 0.1, -0.15)
-	await _hold("", 2.0)
-	await _hold("move_forward", 3.0)
-	await _hold("sprint", 3.0)
-	Input.action_release("sprint")
-	Input.action_release("move_forward")
-	await _wait(0.5)
-	await _hold("jump", 1.2)
-	Input.action_release("jump")
-	await _hold("crouch", 0.6)
-	await _hold("move_forward", 4.0)
-	Input.action_release("move_forward")
-	Input.action_release("crouch")
-	await _hold("", 1.0)

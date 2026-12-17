@@ -6,10 +6,10 @@ extends Node3D
 
 const DIR := "res://player/crowman/sounds/"
 const FILES := {step_hard = 10, step_soft = 8, rustle = 6, flap = 5, jump = 3, land = 3, crouch = 3, rise = 2,
-	croak = 4, hup = 3, grumble = 3, knock = 3}
-const LOUD := {step_hard = -11.0, step_soft = -10.0, rustle = -20.0, flap = -9.0, jump = -9.0, land = -8.0, crouch = -9.0, rise = -12.0,
-	croak = -6.0, hup = -8.0, grumble = -9.0, knock = -16.0}
-const VOICE := ["croak", "hup", "grumble", "knock"] ## from the beak, one at a time
+	croak = 4, hup = 3, grumble = 3}
+const LOUD := {step_hard = -19.0, step_soft = -18.0, rustle = -24.0, flap = -9.0, jump = -9.0, land = -8.0, crouch = -9.0, rise = -12.0,
+	croak = -6.0, hup = -8.0, grumble = -9.0}
+const VOICE := ["croak", "hup", "grumble"] ## from the beak, one at a time
 const FEET := ["DEF-toe.L", "DEF-toe.R"]
 
 var player: Player
@@ -111,21 +111,19 @@ func _process(delta: float) -> void:
 	if _gust > 0.01:
 		if not _flutter.playing:
 			_flutter.play(randf() * 2.0)
-		_flutter.volume_db = linear_to_db(_gust) - 16.0
+		_flutter.volume_db = linear_to_db(_gust) - 22.0
 		_flutter.pitch_scale = 0.85 + 0.3 * _gust
 	elif _flutter.playing:
 		_flutter.stop()
-	# Standing about: a croak, a knock of the beak, a grumble, feathers put in order.
+	# Standing about: a croak, a grumble, feathers put in order.
 	_quiet -= delta * (1.0 if v < 0.3 else 0.4)
 	if _quiet <= 0.0 and player.grounded():
 		var w := randf()
 		if player.is_crouching:
 			play("grumble", -5.0)
-		elif w < 0.35:
-			play("knock")
-		elif w < 0.65:
+		elif w < 0.45:
 			play("grumble", -2.0)
-		elif w < 0.85:
+		elif w < 0.7:
 			play("croak", -2.0)
 		else:
 			play("rustle", 6.0)

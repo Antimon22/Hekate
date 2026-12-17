@@ -122,26 +122,18 @@ def croak(i, f, rough=0.35, length=None):
     return band(0.5 * norm(x) + chest, 90, 5200)
 
 
-def clack(f, decay=0.011):
-    """The beak snaps shut: two pieces of horn."""
-    n = int(0.09 * SR)
-    t = np.arange(n) / SR
-    x = sum(g * np.sin(2 * np.pi * f * k * t + R.random() * 6) * np.exp(-t / (decay / k ** 0.5)) for k, g in ((1, 1), (1.83, 0.6), (2.71, 0.4), (4.2, 0.2)))
-    return x + 0.8 * norm(band(R.normal(size=n), 900, 5000)) * np.exp(-t / 0.003)
-
-
 hard = [load("player/spider/sounds/step_hard_%d.wav" % (i + 1)) for i in range(16)]
 soft = [load("player/spider/sounds/step_soft_%d.wav" % (i + 1)) for i in range(8)]
 dirt = [load("worlds/shadow/audio/gen/step_grass_%d.wav" % i) for i in range(6)]
 os.makedirs(OUT, exist_ok=True)
 
-# Bird's feet: a soft heavy ball, then three claws ticking down one after the other.
+# Bird's feet: a soft heavy ball; the claws are only just there, no clatter.
 for i in range(10):
     x = np.zeros(int(0.3 * SR))
     put(x, thud(R.uniform(125, 150), R.uniform(58, 70), R.uniform(0.026, 0.036), 0.25), 0.004, 0.42)
     at = 0.0
     for k in range(3 + i % 2):
-        put(x, norm(pitch(hard[R.integers(16)], R.uniform(0.62, 0.95))), at, (1.0, 0.75, 0.5, 0.35)[k])
+        put(x, norm(pitch(hard[R.integers(16)], R.uniform(0.62, 0.95))), at, (0.22, 0.16, 0.11, 0.08)[k])
         at += R.uniform(0.009, 0.026)
     put(x, rustle(0.2, [0, 1, 0.4, 0]), 0.03, 0.10)
     save("step_hard_%d" % (i + 1), x)
@@ -150,7 +142,7 @@ for i in range(8):
     put(x, thud(110, R.uniform(52, 64), 0.036, 0.25), 0.004, 0.5)
     put(x, norm(pitch(dirt[i % 6], R.uniform(0.85, 1.1))), 0.0, 0.5)
     for k in range(2):
-        put(x, norm(pitch(soft[R.integers(8)], R.uniform(0.6, 0.85))), R.uniform(0.0, 0.03), 0.4)
+        put(x, norm(pitch(soft[R.integers(8)], R.uniform(0.6, 0.85))), R.uniform(0.0, 0.03), 0.12)
     put(x, rustle(0.22, [0, 1, 0.4, 0]), 0.03, 0.12)
     save("step_soft_%d" % (i + 1), x)
 
@@ -161,7 +153,7 @@ for i in range(5):
 for i in range(3): # off the ground: one mighty beat, claws scrape
     x = np.zeros(int(0.6 * SR))
     for k in range(4):
-        put(x, norm(pitch(hard[R.integers(16)], R.uniform(0.6, 0.9))), k * 0.014, 0.28)
+        put(x, norm(pitch(hard[R.integers(16)], R.uniform(0.6, 0.9))), k * 0.014, 0.07)
     put(x, flap(0.42, 1.25), 0.01, 1.0)
     put(x, rustle(0.4, [0.2, 1, 0.5, 0.2, 0], 500), 0.12, 0.35)
     save("jump_%d" % (i + 1), x)
@@ -170,7 +162,7 @@ for i in range(3): # down: both feet, then the cloak settles
     put(x, thud(140, 46, 0.075, 0.45), 0.0, 1.1)
     put(x, thud(130, 52, 0.05, 0.3), R.uniform(0.02, 0.04), 0.6)
     for k in range(7):
-        put(x, norm(pitch(hard[R.integers(16)], R.uniform(0.55, 0.9))), R.uniform(0, 0.07), 0.33)
+        put(x, norm(pitch(hard[R.integers(16)], R.uniform(0.55, 0.9))), R.uniform(0, 0.07), 0.08)
     put(x, flap(0.36, 1.0), 0.05, 0.45)
     put(x, rustle(0.6, [0.3, 1, 0.6, 0.25, 0.1, 0], 480), 0.12, 0.35)
     save("land_%d" % (i + 1), x)
@@ -204,12 +196,4 @@ for k, (i, f) in enumerate(((4, 0.62), (13, 0.60), (15, 0.66))): # short, when h
 for k, f in enumerate((0.40, 0.44, 0.42)): # low in the throat, when he ducks or stands about
     x = croak((6, 8, 14)[k], f, 0.75)
     save("grumble_%d" % (k + 1), band(x, 60, 1500), 0.7)
-for k in range(3): # ravens knock: toc-toc-toc
-    x = np.zeros(int(0.75 * SR))
-    at = 0.0
-    f = R.uniform(620, 820)
-    for j in range((2, 5, 7)[k]):
-        put(x, clack(f * R.uniform(0.97, 1.03), 0.014), at, R.uniform(0.75, 1.0))
-        at += (0.13, 0.085, 0.062)[k] * R.uniform(0.94, 1.06)
-    save("knock_%d" % (k + 1), x[:int((at + 0.12) * SR)])
 print(len(os.listdir(OUT)), "files")

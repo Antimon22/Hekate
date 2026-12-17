@@ -8,4 +8,4 @@ Made by `tools/make_crowman_sounds.py` from what is already in the project:
   (Sander Pieterse, Marie-Lan Taÿ Pamart, xeno-canto).
 - `step_*`, `jump_*`, `land_*`: the spider woman's steps (CC0, see
   `player/spider/sounds/LICENSES.md`), slowed down, plus synthesised thumps and air.
-- `rustle_*`, `flap_*`, `crouch_*`, `rise_*`, `knock_*`, `flutter`: synthesised.
+- `rustle_*`, `flap_*`, `crouch_*`, `rise_*`, `flutter`: synthesised.

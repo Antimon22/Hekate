@@ -126,8 +126,6 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 func wink(left: bool) -> void:
 	face.wink(left)
-	if sound and is_visible_in_tree():
-		sound.play("knock", -5.0)
 
 
 ## Now and then one or two crows come from far away to see him.
