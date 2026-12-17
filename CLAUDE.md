@@ -5,6 +5,29 @@ Shadowfeel) made by two brothers: many separate **worlds** you travel between
 through **doors**. It is experimental: each world shows off something different.
 Play together over the network (Net autoload, N key).
 
+## After every `git pull`: is the `.godot` folder out of date?
+
+**Check this first, before you start the game or work on anything.**
+Godot keeps its imported models in `.godot/` (not in git). When only an import
+script changes (`worlds/monster/chunk_import.gd`), Godot does not notice and goes
+on showing the old models: old, square stones in the City of Life, and ground at
+other heights than the other player has. Pulling alone does not fix that.
+
+Needed state: **`2026-12-17`**. Look for the file `.godot/import_state.txt`.
+If it holds exactly this date, all is well. If it is missing or holds another:
+
+1. Close Godot and the game (ask the user to, don't kill their programs).
+2. Tell the user in one sentence, then delete the folder `.godot` in the project
+   root, the whole folder and nothing else. It only holds files Godot makes again;
+   no work is lost. (PowerShell: `Remove-Item -Recurse -Force .godot`)
+3. Import anew with the Godot exe: `--headless --path . --import`. Takes a few
+   minutes; wait until it ends.
+4. Only then write the date above into `.godot/import_state.txt`.
+5. Tell the user it is done.
+
+If you change an import script yourself: delete and import the same way here, put
+a new date into "Needed state" and into your own `import_state.txt`, and commit.
+
 ## The most important rule: every world is self-contained
 
 Each world lives in **its own folder** `worlds/<id>/` and works on its own.
