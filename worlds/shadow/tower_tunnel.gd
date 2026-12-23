@@ -120,10 +120,15 @@ func _plan(out: Vector3, field: float, d_start: float, y0: float) -> void:
 	var best := a1
 	while a1 < a0 + 40.0:
 		var g := (y1 - y) / (r * (a1 - a0))
-		if g <= SPIRAL_GRADE + 0.03:
+		if g <= SPIRAL_GRADE + 0.06: # rather steep than flat: flat, the hall's floor hangs too low over its end
 			best = a1
 			break
 		a1 += TAU
+	# room for your head where the way comes out from under the hall's floor (1.02 m thick)
+	var room: float = slot.length * (y1 - y) / (r * (best - a0)) - 1.02
+	if room < 2.0:
+		push_warning("[tunnel] only %.2f m of headroom under the hall's floor" % room)
+	print("[tunnel] %.2f m of headroom under the hall's floor" % room)
 	_spiral = {"a0": a0, "y0": y, "a1": best, "y1": y1, "r": r}
 	print("[tunnel] gallery %.0f m, spiral %.1f turns at %.2f, %.0f m up" % [d_start - along,
 		(best - a0) / TAU, (y1 - y) / (r * (best - a0)), y1 - y0])
@@ -335,10 +340,13 @@ func _cut() -> void:
 	# all along the tunnel, every layer of the country that runs through it
 	# (the hills go on hidden under the mountain)
 	var least := INF
+	var least_gallery := INF
 	for p in _pts:
 		least = minf(least, _h(p) - p.y - WALL_H - HALF_W)
+		if p.y <= _spiral.y0:
+			least_gallery = minf(least_gallery, _h(p) - p.y - WALL_H - HALF_W)
 		holes.append(_hole(p, HALF_W + 2.5, WALL_H + HALF_W + 0.5))
-	print("[tunnel] least rock over the vault %.1f m (where it comes up under the hall: open)" % least)
+	print("[tunnel] least rock over the vault %.1f m (where it comes up under the hall: open), over the gallery %.1f m" % [least, least_gallery])
 	horizon.cut_holes(holes)
 
 

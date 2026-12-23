@@ -20,7 +20,8 @@ extends Node
 ##   --haze=<dir>    the far hills and mountains against the field: from the grass round the compass, from the tower and flying
 ##   --walk=<dir>    walk out of the field onto the hills and round the tower on the mountain; the ground must hold
 ##   --tower=<dir>   the stone tower on the mountain: from the start, from its top over the field; a bird lands on it
-##   --way=<dir>     walk the way up: from the gate at the mountain's foot through the tunnel, the hall, the second tower's stair, the bridge and the ramp to the lobby; every step must hold (headless: add --fixed-fps 60; with a window it takes pictures)
+##   --climb=<dir>   climb a mountain on foot, up its open slope: --climbto=tower (default, the tower's level top), chain (the highest of the chain), peak (the high peak), rim (no hill edge over the field; seconds); peak is long, so --climbpart=1/3, 2/3, 3/3 side by side). Headless with --fixed-fps 60 it must pass; with a window it takes pictures of the slopes
+##   --way=<dir>     walk the way up: from the gate at the mountain's foot through the tunnel, the hall, the second tower's stair, the bridge and the ramp to the lobby; every step must hold (headless: add --fixed-fps 60, and --waypart=1/6 .. 6/6 side by side to be done in a minute; with a window it takes pictures)
 ## Without these args this node does nothing.
 
 var _args := {}
@@ -34,7 +35,7 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=", true, 1)
 		_args[kv[0]] = kv[1] if kv.size() > 1 else ""
-	if _args.has("shots") or _args.has("listen") or _args.has("meteor") or _args.has("stars") or _args.has("beetles") or _args.has("hands") or _args.has("lake") or _args.has("crows") or _args.has("mountains") or _args.has("fireflies") or _args.has("willow") or _args.has("trees") or _args.has("signposts") or _args.has("tower") or _args.has("haze") or _args.has("walk") or _args.has("way"):
+	if _args.has("shots") or _args.has("listen") or _args.has("meteor") or _args.has("stars") or _args.has("beetles") or _args.has("hands") or _args.has("lake") or _args.has("crows") or _args.has("mountains") or _args.has("fireflies") or _args.has("willow") or _args.has("trees") or _args.has("signposts") or _args.has("tower") or _args.has("haze") or _args.has("walk") or _args.has("way") or _args.has("climb"):
 		# Automated runs must not disturb whoever is at the desk: no focus
 		# stealing, window parked off-screen (start with --position too, so
 		# it never flashes up), and screenshots stay silent.
@@ -43,7 +44,7 @@ func _ready() -> void:
 		w.size = Vector2i(1920, 1080)
 		w.unfocusable = true
 		w.position = Vector2i(30000, 30000)
-		if _args.has("shots") or _args.has("lake") or _args.has("mountains") or _args.has("willow") or _args.has("trees") or _args.has("signposts") or _args.has("tower") or _args.has("haze") or _args.has("walk") or _args.has("way"):
+		if _args.has("shots") or _args.has("lake") or _args.has("mountains") or _args.has("willow") or _args.has("trees") or _args.has("signposts") or _args.has("tower") or _args.has("haze") or _args.has("walk") or _args.has("way") or _args.has("climb"):
 			AudioServer.set_bus_mute(0, true)
 	if _args.has("shots"):
 		_run_shots.call_deferred(_args["shots"])
@@ -75,6 +76,8 @@ func _ready() -> void:
 		_run_mountains.call_deferred(_args["mountains"])
 	elif _args.has("transform"):
 		_run_transform.call_deferred(_args["transform"])
+	elif _args.has("climb"):
+		_run_climb.call_deferred(_args["climb"], _args.get("climbto", "tower"))
 	elif _args.has("walk"):
 		_run_walk.call_deferred(_args["walk"])
 	elif _args.has("haze"):
@@ -1504,6 +1507,180 @@ func _run_haze(dir: String) -> void:
 	get_tree().quit()
 
 
+## --climb=<dir>: finds a way on foot from about 900 m out up to a summit (over
+## the height of the country, on slopes under 48 degrees) and has the player
+## sprint it: the ground must hold him and he must get up there.
+func _run_climb(dir: String, goal: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DebugOverlay.visible = false
+	await _frames(60)
+	var world := get_tree().current_scene
+	var horizon: Horizon = world.get("_horizon")
+	if goal == "rim": # where the hills come up out of the field: never over your head
+		var under := 0
+		var rim: float = horizon.layers[0].r0
+		for i in 720:
+			var d := Vector2.from_angle(TAU * i / 720.0) * (rim + 1.0)
+			if horizon.ground_height(d.x, d.y) > world.terrain.get_height(d.x, d.y) - 0.5:
+				under += 1
+		print("[climb] rim %s: the hills' inner edge stands over the field in %d of 720 directions" % ["PASSED" if under == 0 else "FAILED", under])
+		get_tree().quit(0 if under == 0 else 1)
+		return
+	if DisplayServer.get_name() != "headless":
+		await _climb_shots(dir, world, horizon)
+		get_tree().quit()
+		return
+	var top := Vector2(horizon.plateau.x, horizon.plateau.z)
+	var near := 115.0 # there when this close (m): the tower's level top
+	if goal == "chain":
+		near = 20.0
+		var best := -INF
+		for sm: Array in horizon.get("_summits"):
+			var at: Vector2 = sm[0]
+			var y := horizon.ground_height(at.x, at.y)
+			if y > best and at.length() < horizon.mountain_radius.x:
+				best = y
+				top = at
+	elif goal == "peak":
+		near = 20.0
+		var pa := horizon.mountain_azimuth + horizon.peak_offset * horizon.mountain_span * 0.5
+		top = Vector2(-sin(pa), -cos(pa)) * horizon.peak_distance
+	# A net of points 10 m apart round the summit, spread out from it.
+	const CELL := 10.0
+	const N := 221
+	var o := top - Vector2.ONE * CELL * (N / 2)
+	var h := PackedFloat32Array()
+	h.resize(N * N)
+	for i in N * N:
+		h[i] = world.crow_ground(o.x + (i % N) * CELL, o.y + (i / N) * CELL)
+	var from := PackedInt32Array()
+	from.resize(N * N)
+	from.fill(-1)
+	var c := (N / 2) * N + N / 2
+	from[c] = c
+	var queue := PackedInt32Array([c])
+	var start := -1
+	var k := 0
+	while k < queue.size() and start < 0:
+		var i := queue[k]
+		k += 1
+		for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]:
+			var x := i % N + d.x
+			var z := i / N + d.y
+			if x < 1 or z < 1 or x >= N - 1 or z >= N - 1:
+				continue
+			var j := z * N + x
+			var off := Vector2(x - N / 2, z - N / 2) * CELL
+			if from[j] >= 0:
+				continue
+			if off.length() > near: # (the level top itself is the tower's)
+				var slope := Vector2(h[j + 1] - h[j - 1], h[j + N] - h[j - N]).length() / (CELL * 2.0)
+				if maxf(slope, absf(h[j] - h[i]) / (Vector2(d).length() * CELL)) > tan(deg_to_rad(48.0)):
+					continue
+			from[j] = i
+			queue.append(j)
+			if off.length() > 900.0 and off.dot(-top) > 0.0: # on the field's side
+				start = j
+				break
+	if start < 0:
+		print("[climb] %s FAILED: no way up on foot (%d points reached)" % [goal, queue.size()])
+		get_tree().quit(1)
+		return
+	var pts: Array[Vector2] = []
+	var i := start
+	while from[i] != i:
+		pts.append(o + Vector2(i % N, i / N) * CELL)
+		i = from[i]
+	var part: PackedStringArray = _args.get("climbpart", "1/1").split("/") # "2/3": only the second third
+	var third := pts.size() / float(part[1].to_int())
+	pts = pts.slice(int(third * (part[0].to_int() - 1)), int(third * part[0].to_int()) + 1)
+	var p: Player = FX.player
+	var rig := _rig()
+	p.global_position = Vector3(pts[0].x, world.crow_ground(pts[0].x, pts[0].y) + 1.5, pts[0].y)
+	p.velocity = Vector3.ZERO
+	p.reset_physics_interpolation()
+	await _physics_frames(60)
+	var y0 := p.global_position.y
+	print("[climb] %s: %d points, from %.0f m up to %.0f m, stands %s" % [goal, pts.size(), y0, h[c], p.is_on_floor()])
+	Input.action_press("move_forward")
+	Input.action_press("sprint")
+	var idx := 0
+	var since := 0
+	var frames := 0
+	var air := 0
+	var stuck := 0
+	var low := INF
+	var ok := true
+	while true:
+		var q := Vector2(p.global_position.x, p.global_position.z)
+		if q.distance_to(top) < near + 8.0:
+			break
+		for j in range(idx, mini(idx + 12, pts.size())):
+			if q.distance_to(pts[j]) < 9.0:
+				idx = j + 1
+				since = 0
+		if idx >= pts.size():
+			break
+		var d := pts[idx] - q
+		# a boulder in the way: round it, now to one side, now to the other
+		var round_it := 0.0
+		if since > 200:
+			round_it = 1.3 if (since / 100) % 2 == 1 else -1.3
+			if since % 100 == 0:
+				stuck += 1
+		var yaw := atan2(-d.x, -d.y) + round_it
+		rig.set_view(1, yaw, 0.0)
+		p.body.rotation.y = yaw
+		await get_tree().physics_frame
+		frames += 1
+		since += 1
+		air += 0 if p.is_on_floor() else 1
+		q = Vector2(p.global_position.x, p.global_position.z)
+		low = minf(low, p.global_position.y - world.crow_ground(q.x, q.y))
+		if since > 900 or low < -8.0:
+			print("[climb]   stuck at %s, point %d/%d" % [p.global_position, idx, pts.size()])
+			_way_probe(p, Vector3(pts[idx].x, 0.0, pts[idx].y))
+			ok = false
+			break
+	Input.action_release("move_forward")
+	Input.action_release("sprint")
+	print("[climb] %s %s: %.0f m up in %.0f s, on the ground %.0f %% of the time, lowest %.1f from the country's height, went round something %d times" % [
+		goal, "PASSED" if ok else "FAILED", p.global_position.y - y0, frames / 60.0, 100.0 - 100.0 * air / maxi(frames, 1), low, stuck])
+	get_tree().quit(0 if ok else 1)
+
+
+## Pictures of the slopes at eye level, near and far, and of their ground.
+func _climb_shots(dir: String, world: Node, horizon: Horizon) -> void:
+	var cam := Camera3D.new()
+	cam.fov = 70.0
+	cam.far = 8000.0
+	world.add_child(cam)
+	var c := Vector2(horizon.plateau.x, horizon.plateau.z)
+	var out := -c.normalized()
+	var side := Vector2(-out.y, out.x)
+	var pa := horizon.mountain_azimuth + horizon.peak_offset * horizon.mountain_span * 0.5
+	var peak := Vector2(-sin(pa), -cos(pa)) * horizon.peak_distance
+	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+	for v: Array in [ # name, eye (x, z), looking toward, up or down, height of the eye
+			["foot", c + out * 900.0 + side * 100.0, c, 0.12, 1.7],
+			["slope_up", c + out * 400.0 + side * 150.0, c, 0.15, 1.7],
+			["slope_across", c + side * 350.0, c + side * 350.0 + out * 400.0, -0.1, 1.7],
+			["ground", c + side * 350.0, c + side * 350.0 + out * 400.0, -0.75, 1.7],
+			["back", c - out * 330.0, c - out * 1500.0, 0.0, 1.7],
+			["peak", peak + out * 700.0, peak, 0.2, 1.7],
+			["peak_ground", peak + out * 700.0, peak, -0.5, 1.7],
+			["air", c + out * 1300.0, c, -0.02, 330.0],
+			["field", Vector2.ZERO, c, 0.08, 2.5]]:
+		var e: Vector2 = v[1]
+		var d: Vector2 = ((v[2] as Vector2) - e).normalized()
+		cam.global_position = Vector3(e.x, world.crow_ground(e.x, e.y) + v[4], e.y)
+		cam.rotation = Vector3(v[3], atan2(-d.x, -d.y), 0.0)
+		cam.make_current()
+		await _frames(45)
+		_shot(dir, "77_climb_%s" % v[0])
+		print("[climb] view %s: %.1f ms on the graphics card" % [v[0], RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())])
+
+
 ## --way=<dir>: walks the way up from in front of the gate at the mountain's
 ## foot to the lobby, sprinting, steering along the world's way_points(): it
 ## must never get stuck (6 s without reaching the next point) nor drop more
@@ -1527,9 +1704,22 @@ func _run_way(dir: String) -> void:
 		await _way_shots(dir, pts, world)
 		get_tree().quit()
 		return
+	var part: PackedStringArray = _args.get("waypart", "1/1").split("/") # "2/4": only the second quarter of its length
+	var share := total / part[1].to_int()
+	var along := 0.0
+	var i0 := 0
+	var i1 := pts.size() - 1
+	for i in range(1, pts.size()):
+		along += pts[i].distance_to(pts[i - 1])
+		if along <= share * (part[0].to_int() - 1):
+			i0 = i
+		if along >= share * part[0].to_int() + 5.0: # a little into the next part
+			i1 = i
+			break
+	pts = pts.slice(i0, i1 + 1)
 	var rig := _rig()
 	var p: Player = FX.player
-	p.global_position = pts[0] + Vector3.UP * 1.0
+	p.global_position = pts[0] + Vector3.UP * 0.3
 	p.velocity = Vector3.ZERO
 	p.reset_physics_interpolation()
 	await _physics_frames(30)

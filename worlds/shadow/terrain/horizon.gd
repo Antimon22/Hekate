@@ -15,7 +15,7 @@ extends Node3D
 	{"r0": 1200.0, "r1": 3000.0, "base": 50.0, "amp": 112.0, "freq": 0.0012, "trees": 20.0, "cover": 0.45},
 	{"r0": 2700.0, "r1": 6300.0, "base": 140.0, "amp": 210.0, "freq": 0.0006, "trees": 0.0, "cover": 0.0},
 ]
-@export var edge_height := 12.0 ## where the first ring starts (under the field's rim)
+@export var edge_height := 12.0 ## where the first ring starts (without a Terrain; else just under the field's surface)
 ## The radii above are laid out for a field this wide (half its side, m), the
 ## first ring starting just inside its edge. A different Terrain (the sibling
 ## node "Terrain") pushes all rings out or in by the difference.
@@ -26,7 +26,7 @@ extends Node3D
 @export var knoll_height := 16.0
 @export var mid_height := 6.0
 @export var bump_height := 1.8
-@export var chain_relief := 1.5 ## stronger on the mountain's flanks
+@export var chain_relief := 0.8 ## a little less on the mountains: their flanks are steep enough
 
 @export_group("Mountains")
 ## A mountain range on the skyline. Direction as a camera yaw (radians); the
@@ -47,16 +47,30 @@ extends Node3D
 ]
 @export var chain_width := 5400.0 ## how wide each row is (m, across the view)
 @export var chain_peaks := 5 ## peaks per row
+## The chain's shape, gentle enough to climb on foot (--climb= measures it):
+## how the slope steepens toward the summit (1 = an even cone), how rough the
+## small ridges are, how deep the gullies cut (x + y * noise, times the height).
+@export var chain_cone := 1.25
+@export var crag_gain := 0.4
+@export var crag_depth := Vector2(0.65, 0.45)
+@export var crag_height := 150.0 ## but no gully deeper than this (m), on the high ones either
+@export var chain_foot := Vector2(2.1, 2.7) ## foot radius per metre of height
 ## Cut the chain's summit nearest the field down to a level top (for the
 ## tower): its middle and height end up in `plateau`.
 @export var summit_plateau := true
-@export var plateau_radius := 55.0 ## flat this far round the middle, sloping back by 2x
+@export var plateau_radius := 55.0 ## flat this far round the middle
+@export var plateau_cut := 90.0 ## how far below the tip the summit is cut (m)
+@export var plateau_slope := 3.8 ## its shoulder runs out to this many times the radius
+@export var plateau_spurs := 150.0 ## how far its spurs and gullies reach out and in (m)
 @export_group("")
 
 ## The flattened summit: x, z = its middle, y = its height. INF = none.
 var plateau := Vector3.INF
+const EDGE_SINK := 3.0 ## the hills' inner edge lies this deep under the field (m)
+var _field: Terrain
 var _noises: Array[FastNoiseLite] = [] ## per hill ring
 var _crags: FastNoiseLite
+var _ridges: FastNoiseLite ## of the high range
 var _summits: Array = []
 var _chain_half := 0.0 ## the chain patch: half its arc (radians), near and far radius
 var _chain_r := Vector2.ZERO
@@ -71,6 +85,7 @@ var _bands := [] ## per-work-item results of _rows
 func _ready() -> void:
 	var t0 := Time.get_ticks_msec()
 	var terrain := get_parent().get_node_or_null("Terrain") as Terrain
+	_field = terrain
 	if terrain:
 		var shift := terrain.size_m * 0.5 - designed_half
 		var moved: Array[Dictionary] = []
@@ -95,6 +110,7 @@ func _ready() -> void:
 	var tree_mat := ShaderMaterial.new()
 	tree_mat.shader = shader
 	tree_mat.set_shader_parameter("mode", 1)
+	_scans(hill_mat)
 	for m in [hill_mat, tree_mat]:
 		_mats.append(m)
 		_haze.append(0.0028) # the shader's default
@@ -116,6 +132,7 @@ func _ready() -> void:
 		var mtn_mat := ShaderMaterial.new()
 		mtn_mat.shader = shader
 		mtn_mat.set_shader_parameter("mode", 2)
+		_scans(mtn_mat)
 		mtn_mat.set_shader_parameter("haze_density", 0.00035)
 		mtn_mat.set_shader_parameter("haze_max", 0.72)
 		_mats.append(mtn_mat)
@@ -129,6 +146,13 @@ func _ready() -> void:
 	print("Horizon built in %d ms" % (Time.get_ticks_msec() - t0))
 
 
+## The scanned ground (textures/CREDITS.md) for a surface's material.
+func _scans(mat: ShaderMaterial) -> void:
+	for n in ["cliff", "stone", "scree", "turf"]:
+		for k in ["diff", "nor"]:
+			mat.set_shader_parameter("%s_%s" % [n, k], load("res://worlds/shadow/terrain/textures/%s_%s.jpg" % [n, k]))
+
+
 func _height(L: Dictionary, noise: FastNoiseLite, a: float, r: float, rn: Array) -> float:
 	var u := clampf((r - L.r0) / (L.r1 - L.r0), 0.0, 1.0)
 	# Rise from under the previous ring, crest around the middle, fall away
@@ -138,7 +162,13 @@ func _height(L: Dictionary, noise: FastNoiseLite, a: float, r: float, rn: Array)
 	var z := sin(a) * r
 	var hill := noise.get_noise_2d(x, z) * 0.5 + 0.5
 	hill = smoothstep(0.15, 0.95, hill)
-	var start: float = edge_height if L.r0 <= layers[0].r0 else -30.0
+	var start := -30.0
+	if L.r0 <= layers[0].r0:
+		# always a little under the field, whatever its height there: the hills
+		# come up out of it, and you walk onto them, never in under their edge
+		start = edge_height
+		if _field:
+			start = _field.get_height(cos(a) * L.r0, sin(a) * L.r0) - EDGE_SINK
 	var h := lerpf(start if u < 0.5 else -30.0, L.base + L.amp * hill, profile)
 	# The meadow's own knolls and bumps on top (not at the inner edge, under the field).
 	var k: float = L.get("relief", 0.0) * smoothstep(0.02, 0.18, u) * smoothstep(1.0, 0.8, u)
@@ -372,27 +402,27 @@ func _build_mountains(mat: Material) -> void:
 	ridges.seed = noise_seed + 301
 	ridges.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	ridges.fractal_type = FastNoiseLite.FRACTAL_RIDGED
-	ridges.fractal_octaves = 6
-	ridges.fractal_gain = 0.5
+	ridges.fractal_octaves = 5
+	ridges.fractal_gain = 0.3 # no small steep ridges: you can climb it
 	ridges.frequency = 0.00045
-	var segs := 360
-	var radial := 96
+	_ridges = ridges
+	var segs := 640 # about 13 m between points: you can walk up there too
+	var radii := _radii(mountain_radius.x, mountain_radius.y, 14.0, 1.0)
 	var half_span := mountain_span * 0.5
-	var rows: Array[PackedVector3Array] = []
-	for ai in segs + 1:
+	var make := func(ai: int, ctx: Array) -> PackedVector3Array:
 		var t := float(ai) / segs * 2.0 - 1.0 # -1 .. 1 across the range
 		var a := mountain_azimuth + t * half_span
 		var dir := Vector2(-sin(a), -cos(a))
 		var row := PackedVector3Array()
-		for ri in radial + 1:
-			var r := lerpf(mountain_radius.x, mountain_radius.y, float(ri) / radial)
+		for r in radii:
 			var p := dir * r
-			row.append(Vector3(p.x, _mountain_height(ridges, t, a, r), p.y))
-		rows.append(row)
-	_add_surface("Mountains", _grid(rows), mat)
+			row.append(Vector3(p.x, _mountain_height(ctx[0], t, a, r, ctx[1]), p.y))
+		return row
+	var ctx_fn := func() -> Array: return [ridges.duplicate(), _relief_noises()]
+	_add_surface("Mountains", _grid(_rows(segs + 1, make, ctx_fn)), mat)
 
 
-func _mountain_height(ridges: FastNoiseLite, t: float, a: float, r: float) -> float:
+func _mountain_height(ridges: FastNoiseLite, t: float, a: float, r: float, rn: Array) -> float:
 	var u := (r - mountain_radius.x) / (mountain_radius.y - mountain_radius.x)
 	# Range body: rises out of the far hills, crests in the middle band, tapers
 	# toward both ends of the arc so it does not stop abruptly.
@@ -404,8 +434,9 @@ func _mountain_height(ridges: FastNoiseLite, t: float, a: float, r: float) -> fl
 	var pa := mountain_azimuth + peak_offset * mountain_span * 0.5
 	var pp := Vector2(-sin(pa), -cos(pa)) * peak_distance
 	var d := Vector2(-sin(a) * r, -cos(a) * r).distance_to(pp) / peak_radius
-	var cone := pow(maxf(1.0 - d, 0.0), 1.6)
+	var cone := pow(maxf(1.0 - d, 0.0), 1.25)
 	h += peak_height * cone * (0.8 + 0.2 * n)
+	h += _relief(rn, -sin(a) * r, -cos(a) * r) * along * chain_relief
 	return lerpf(-60.0, h, smoothstep(0.0, 0.08, u) * smoothstep(1.0, 0.9, u))
 
 
@@ -429,7 +460,7 @@ func _chain_summits() -> Array:
 			var depth := row.x + rng.randf_range(-120.0, 120.0)
 			# Peaks toward the ends of a row stay lower: the row bows down at its ends.
 			var h := row.y * rng.randf_range(0.75, 1.15) * lerpf(1.0, 0.65, absf(s))
-			out.append([fwd * depth + side * lateral, h, h * rng.randf_range(1.9, 2.5)])
+			out.append([fwd * depth + side * lateral, h, h * rng.randf_range(chain_foot.x, chain_foot.y)])
 	return out
 
 
@@ -439,7 +470,7 @@ func _build_chain(mat: Material) -> void:
 	crags.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	crags.fractal_type = FastNoiseLite.FRACTAL_RIDGED
 	crags.fractal_octaves = 5
-	crags.fractal_gain = 0.5
+	crags.fractal_gain = crag_gain
 	crags.frequency = 0.0016
 	_crags = crags
 	var summits := _chain_summits()
@@ -451,7 +482,7 @@ func _build_chain(mat: Material) -> void:
 			if (sm[0] as Vector2).length() < (best[0] as Vector2).length():
 				best = sm
 		var c: Vector2 = best[0]
-		plateau = Vector3(c.x, _chain_height(crags, summits, c, _rn) - 12.0, c.y)
+		plateau = Vector3(c.x, _chain_height(crags, summits, c, _rn) - plateau_cut, c.y)
 	var pa := mountain_azimuth + peak_offset * mountain_span * 0.5
 	var r_near := chain_rows[0].x - 900.0
 	var r_far := chain_rows[chain_rows.size() - 1].x + 1300.0
@@ -460,9 +491,9 @@ func _build_chain(mat: Material) -> void:
 	_chain_half = half
 	_chain_r = Vector2(r_near, r_far)
 	# Fine enough to walk on near the field and the tower (about 7 m apart
-	# there), coarser out toward the back rows.
+	# there), a little coarser out toward the back rows.
 	var segs := 900
-	var radii := _radii(r_near, r_far, 7.0, 1.02, chain_rows[0].x + 700.0)
+	var radii := _radii(r_near, r_far, 7.0, 1.008, chain_rows[0].x + 700.0)
 	var make := func(ai: int, ctx: Array) -> PackedVector3Array:
 		var a := pa + (float(ai) / segs * 2.0 - 1.0) * half
 		var dir := Vector2(-sin(a), -cos(a))
@@ -484,19 +515,22 @@ func _chain_height(crags: FastNoiseLite, summits: Array, p: Vector2, rn: Array) 
 		if d >= 1.0:
 			continue
 		# Steep near the top, long spurs at the foot; ridged noise cuts gullies.
-		var cone := pow(1.0 - d, 1.7)
-		var m: float = sm[1] * cone * (0.5 + 0.8 * n) - 80.0 * (1.0 - cone)
+		var cone := pow(1.0 - d, chain_cone)
+		var cut: float = minf(sm[1] * crag_depth.y, crag_height) # the gullies' depth
+		var m: float = cone * (sm[1] * (crag_depth.x + crag_depth.y * 0.75) + cut * (n - 0.75)) - 80.0 * (1.0 - cone)
 		# Neighbouring mountains join in saddles a little above either slope.
 		h = maxf(h, m) + 0.08 * maxf(0.0, minf(h, m) + 40.0) * cone
 	h += _relief(rn, p.x, p.y) * chain_relief # knolls and bumps as in the field
 	if plateau != Vector3.INF: # the level top for the tower
-		var k := smoothstep(plateau_radius * 2.0, plateau_radius, p.distance_to(Vector2(plateau.x, plateau.z)))
-		h = lerpf(h, plateau.y, k)
+		var pd := p.distance_to(Vector2(plateau.x, plateau.z))
+		# its shoulder runs out in spurs and gullies, not as an even mound
+		var spur := (0.75 - n) * plateau_spurs * smoothstep(plateau_radius, plateau_radius * 1.8, pd)
+		h = lerpf(h, plateau.y, smoothstep(plateau_radius * plateau_slope, plateau_radius, pd + spur))
 	return h
 
 
 ## The height of the country beyond the field at x, z (hills, the chain in
-## front of the high peak); -30 where there is nothing. For birds flying out.
+## front of the high peak, the high range); -30 where there is nothing. For birds flying out.
 func ground_height(x: float, z: float) -> float:
 	var r := Vector2(x, z).length()
 	var a := atan2(z, x)
@@ -509,6 +543,11 @@ func ground_height(x: float, z: float) -> float:
 		var pa := mountain_azimuth + peak_offset * mountain_span * 0.5
 		if absf(angle_difference(atan2(-x, -z), pa)) <= _chain_half:
 			h = maxf(h, _chain_height(_crags, _summits, Vector2(x, z), _rn))
+	if _ridges and r >= mountain_radius.x and r <= mountain_radius.y:
+		var ma := atan2(-x, -z)
+		var t := angle_difference(mountain_azimuth, ma) / (mountain_span * 0.5)
+		if absf(t) <= 1.0:
+			h = maxf(h, _mountain_height(_ridges, t, ma, r, _rn))
 	return h
 
 

@@ -50,8 +50,79 @@ uniform float detail_far = 900.0;
 uniform float turf_lift = 1.6; // short turf seen from above shows its lit blade tips (like the field's grass)
 uniform float turf_translucency = 0.6; // and lets the moon shine through from behind
 
+// Scanned ground (Poly Haven, CC0), laid on from the sides and from above
+// (triplanar), so nothing is smeared down a steep face. Only their light and
+// dark and their relief count; the hue comes from the colours above.
+uniform sampler2D cliff_diff : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D cliff_nor : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D stone_diff : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D stone_nor : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D scree_diff : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D scree_nor : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D turf_diff : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D turf_nor : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec3 stone_color : source_color = vec3(0.235, 0.24, 0.25); // the rock close up
+uniform float scan_far = 1500.0; // m: the scans fade into the plain far colours
+
 varying vec3 wpos;
 varying vec3 wnormal;
+
+// A scan from three sides; q = position / tile size, qx, qy its derivatives, w the sides' weights.
+vec3 tri(sampler2D t, vec3 q, vec3 qx, vec3 qy, vec3 w) {
+	vec3 c = vec3(0.0);
+	if (w.x > 0.01) { c += textureGrad(t, q.zy, qx.zy, qy.zy).rgb * w.x; }
+	if (w.y > 0.01) { c += textureGrad(t, q.xz, qx.xz, qy.xz).rgb * w.y; }
+	if (w.z > 0.01) { c += textureGrad(t, q.xy, qx.xy, qy.xy).rgb * w.z; }
+	return c;
+}
+
+// Its relief, as a tilt to add to the normal (world space).
+vec3 tri_nor(sampler2D t, vec3 q, vec3 qx, vec3 qy, vec3 w) {
+	vec3 g = vec3(0.0);
+	if (w.x > 0.01) { vec2 a = textureGrad(t, q.zy, qx.zy, qy.zy).xy * 2.0 - 1.0; g += vec3(0.0, -a.y, a.x) * w.x; }
+	if (w.y > 0.01) { vec2 a = textureGrad(t, q.xz, qx.xz, qy.xz).xy * 2.0 - 1.0; g += vec3(a.x, 0.0, -a.y) * w.y; }
+	if (w.z > 0.01) { vec2 a = textureGrad(t, q.xy, qx.xy, qy.xy).xy * 2.0 - 1.0; g += vec3(a.x, -a.y, 0.0) * w.z; }
+	return g;
+}
+
+// Value noise with a whole-number hash. The shared fx_vnoise3 loses its
+// precision kilometres from the middle: its value jumps from cell to cell, and
+// the relief made hard black bars of that along the cells' edges.
+float far_hash(ivec3 i) {
+	uvec3 v = uvec3(i) * 1664525u + 1013904223u;
+	v.x += v.y * v.z;
+	v.y += v.z * v.x;
+	v.z += v.x * v.y;
+	v ^= v >> 16u;
+	v.x += v.y * v.z;
+	return float(v.x >> 8u) / 16777215.0;
+}
+
+float far_vnoise3(vec3 p) {
+	ivec3 i = ivec3(floor(p));
+	vec3 f = p - floor(p);
+	vec3 u = f * f * (3.0 - 2.0 * f);
+	return mix(
+		mix(mix(far_hash(i), far_hash(i + ivec3(1, 0, 0)), u.x),
+			mix(far_hash(i + ivec3(0, 1, 0)), far_hash(i + ivec3(1, 1, 0)), u.x), u.y),
+		mix(mix(far_hash(i + ivec3(0, 0, 1)), far_hash(i + ivec3(1, 0, 1)), u.x),
+			mix(far_hash(i + ivec3(0, 1, 1)), far_hash(i + ivec3(1, 1, 1)), u.x), u.y), u.z);
+}
+
+float far_fbm3(vec3 p, int octaves) {
+	float sum = 0.0;
+	float amp = 0.5;
+	for (int i = 0; i < octaves; i++) {
+		sum += amp * far_vnoise3(p);
+		p = p * 2.03 + vec3(17.1, 9.7, 3.3);
+		amp *= 0.5;
+	}
+	return sum;
+}
+
+float lum(vec3 c) {
+	return dot(c, vec3(0.3, 0.6, 0.1));
+}
 
 // Stretched noise: fine fibres of dead grass lying in one local direction (as in the field).
 float thatch(vec2 p) {
@@ -61,23 +132,21 @@ float thatch(vec2 p) {
 	return fx_vnoise2(q * vec2(2.0, 40.0)) * 0.6 + fx_vnoise2(q * vec2(4.0, 90.0) + 7.0) * 0.4;
 }
 
-// Relief of the rock (m): blocks and ledges in layers, broken stones on them.
-// Worked out in 3D, so steep faces are not smeared. lod: 0 = all, 1 = coarse only.
+// Relief of the rock (m): big blocks, broken edges on them (the finer relief
+// comes from the scans). In 3D, so steep faces are not smeared.
+// lod: 0 = all, 1 = coarse only.
 float rock_relief(vec3 q, float lod) {
-	float blocks = fx_fbm3(q * vec3(0.05, 0.11, 0.05), 3);
-	float layer = fract(q.y * 0.22 + blocks * 2.5); // bedding planes, warped
-	float ledge = smoothstep(0.0, 0.15, layer) * (1.0 - smoothstep(0.75, 1.0, layer)) * 0.5; // rounded bands, no hard steps
-	float h = blocks * 5.0 + ledge;
+	float h = far_fbm3(q * vec3(0.05, 0.11, 0.05), 3) * 5.0;
 	if (lod < 1.0) {
-		h += (fx_fbm3(q * 0.45, 3) - 0.5) * 0.7 * (1.0 - lod);
+		h += (far_fbm3(q * 0.45, 3) - 0.5) * 0.7 * (1.0 - lod);
 	}
 	return h;
 }
 
 float turf_relief(vec3 q, float lod) {
-	float h = fx_fbm3(q * vec3(0.12, 0.3, 0.12), 2) * 0.8; // hummocks
+	float h = far_fbm3(q * vec3(0.12, 0.3, 0.12), 2) * 0.8; // hummocks
 	if (lod < 1.0) {
-		h += fx_vnoise3(q * 1.6) * 0.12 * (1.0 - lod); // tussocks
+		h += far_vnoise3(q * 1.6) * 0.12 * (1.0 - lod); // tussocks
 	}
 	return h;
 }
@@ -158,6 +227,32 @@ void fragment() {
 			g *= (0.8 + 0.4 * fine) * mix(0.85, 1.15, fx_fbm2(p * 0.15, 2));
 			turf_c = mix(turf_c, g * turf_lift, near_c);
 		}
+		// The scans: weights of the three sides, and how much of them still shows.
+		vec3 w = pow(abs(n), vec3(5.0));
+		w /= w.x + w.y + w.z;
+		vec3 px = dFdx(wpos);
+		vec3 py = dFdy(wpos);
+		float scan = 1.0 - smoothstep(scan_far * 0.4, scan_far, dist);
+		float fine_k = 1.0 - smoothstep(40.0, 160.0, dist); // the small tiles only close up
+		vec3 tilt_rock = vec3(0.0);
+		vec3 tilt_turf = vec3(0.0);
+		if (scan > 0.0) { // matted grass, moss and small stones: two sizes against repetition
+			float ta = lum(tri(turf_diff, wpos / 23.0, px / 23.0, py / 23.0, w)) / 0.105;
+			float tb = lum(tri(turf_diff, wpos.zyx / 5.3, px.zyx / 5.3, py.zyx / 5.3, w.zyx)) / 0.105;
+			turf_c *= mix(1.0, clamp(mix(ta, ta * tb, fine_k * 0.6), 0.45, 2.0), 0.7 * scan);
+			tilt_turf = tri_nor(turf_nor, wpos / 23.0, px / 23.0, py / 23.0, w) * 0.6;
+			if (fine_k > 0.0) {
+				tilt_turf += tri_nor(turf_nor, wpos / 5.3, px / 5.3, py / 5.3, w) * 0.8 * fine_k;
+			}
+		}
+		// Grit right at your feet, on everything: the scans again, small.
+		float grit_k = 1.0 - smoothstep(10.0, 45.0, dist);
+		float grit = 1.0;
+		vec3 tilt_grit = vec3(0.0);
+		if (grit_k > 0.0) {
+			grit = mix(1.0, clamp(pow(lum(tri(scree_diff, wpos / 1.9, px / 1.9, py / 1.9, w)) / 0.13, 1.3), 0.35, 2.0), grit_k * 0.8);
+			tilt_grit = tri_nor(scree_nor, wpos / 1.9, px / 1.9, py / 1.9, w) * 1.3 * grit_k;
+		}
 		vec3 col;
 		float turf;
 		if (mode == 2) {
@@ -165,27 +260,44 @@ void fragment() {
 			// steepens, rock above and on the crags; snow on top.
 			float tl = turf_line + (fx_fbm2(p * 0.004 + 9.0, 3) - 0.5) * 300.0;
 			float low = 1.0 - smoothstep(tl - 60.0, tl + 60.0, wpos.y);
-			turf = smoothstep(0.66, 0.82, n.y + (fx_fbm2(p * 0.06, 2) - 0.5) * 0.12) * low;
-			float scree = smoothstep(0.45, 0.62, n.y) * (1.0 - turf) * mix(0.4, 1.0, low);
+			turf = smoothstep(0.64, 0.88, n.y + (fx_fbm2(p * 0.035, 5) - 0.5) * 0.34) * low;
+			float scree = smoothstep(0.7, 0.92, n.y + (fx_fbm2(p * 0.05 + 3.0, 4) - 0.5) * 0.4) * (1.0 - turf) * mix(0.6, 1.0, low);
 			vec3 rock = rock_color * mix(0.7, 1.2, fx_fbm2(p * 0.01, 3));
 			if (near > 0.0 && turf < 0.99) {
-				float blocks = fx_fbm3(wpos * vec3(0.05, 0.11, 0.05), 3);
-				float layer = fract(wpos.y * 0.22 + blocks * 2.5);
-				vec3 rd = rock_color * (0.75 + 0.7 * fx_fbm3(wpos * 0.21, 3));
-				rd *= mix(1.0, 0.8, smoothstep(0.7, 1.0, layer)); // shadowed bedding joints
-				rd *= mix(0.85, 1.15, blocks);
-				float crack = 1.0 - smoothstep(0.0, 0.02, abs(fx_vnoise3(wpos * vec3(0.6, 0.25, 0.6)) - 0.5)); // fine joints
-				rd = mix(rd, rock_color * 0.55, crack * close * 0.5);
-				float lichen = smoothstep(0.6, 0.7, fx_fbm3(wpos * 0.9 + 4.0, 3));
-				rd = mix(rd, lichen_color, lichen * near_c * 0.45);
+				// Three sizes of rock: broad bands, faces and cracks, the grain underfoot.
+				vec3 qa = vec3(1.0 / 71.0, 1.0 / 97.0, 1.0 / 71.0);
+				vec3 qb = vec3(1.0 / 15.0, 1.0 / 21.0, 1.0 / 15.0);
+				float ra = lum(tri(cliff_diff, wpos * qa, px * qa, py * qa, w)) / 0.09;
+				float rb = lum(tri(cliff_diff, wpos * qb, px * qb, py * qb, w)) / 0.09;
+				vec3 rd = stone_color * clamp(pow(mix(0.3, 1.0, ra) * mix(0.2, 1.0, rb), 1.35), 0.08, 2.6);
+				tilt_rock = tri_nor(cliff_nor, wpos * qa, px * qa, py * qa, w) * 1.4
+						+ tri_nor(cliff_nor, wpos * qb, px * qb, py * qb, w) * 1.9;
+				if (fine_k > 0.0) {
+					vec3 st = tri(stone_diff, wpos / 4.3, px / 4.3, py / 4.3, w);
+					vec3 st_c = mix(vec3(lum(st)), st, 0.35) / 0.32; // a hint of its own warm and pale stains
+					rd *= mix(vec3(1.0), clamp(st_c, 0.2, 1.9), fine_k * 0.85);
+					tilt_rock += tri_nor(stone_nor, wpos / 4.3, px / 4.3, py / 4.3, w) * 2.0 * fine_k;
+				}
+				float lichen = smoothstep(0.6, 0.7, far_fbm3(wpos * 0.9 + 4.0, 3));
+				rd = mix(rd, lichen_color, lichen * near_c * 0.3);
+				// moss on the ledges, less the higher
+				float ledge = smoothstep(0.6, 0.85, n.y + tilt_rock.y * 0.5) * low;
+				rd = mix(rd, moss_color * 1.3 * clamp(rb, 0.4, 1.6), ledge * smoothstep(0.45, 0.6, far_fbm3(wpos * 0.23, 3)) * 0.7);
+				// scree: broken stones and soil, where it lies less steep
+				if (scree > 0.01) {
+					vec3 sc = tri(scree_diff, wpos / 3.1, px / 3.1, py / 3.1, w);
+					sc = mix(vec3(lum(sc)), sc, 0.3) / 0.14;
+					float sb = lum(tri(scree_diff, wpos.zyx / 17.0, px.zyx / 17.0, py.zyx / 17.0, w.zyx)) / 0.14;
+					sc = mix(vec3(1.0), clamp(sc, 0.2, 2.5), fine_k) * clamp(sb, 0.4, 1.8) * stone_color * 0.8;
+					float sk = smoothstep(0.35, 0.65, scree * 0.75 + (1.0 - clamp(rb, 0.0, 1.6)) * 0.35); // into the hollows of the rock first
+					rd = mix(rd, sc, sk);
+					tilt_rock = mix(tilt_rock, tri_nor(scree_nor, wpos / 3.1, px / 3.1, py / 3.1, w) * 1.3 * fine_k, sk * 0.8);
+				}
 				rock = mix(rock, rd, near);
-				// scree: broken stones and soil
-				float stones = fx_vnoise2(p * 2.5);
-				vec3 sc = mix(soil_color * 1.2, rock_color * 1.4, smoothstep(0.45, 0.6, stones));
-				sc *= 0.8 + 0.4 * fx_vnoise2(p * 9.0);
-				rock = mix(rock, mix(rock, sc, 0.75), scree * near_c);
+				// Turf holds in the hollows of the rock, its edges stand out bare.
+				turf = mix(turf, smoothstep(0.3, 0.7, turf + (1.0 - clamp(rb, 0.3, 1.7)) * 0.45), near * step(0.01, turf));
 			}
-			col = mix(rock, turf_c, turf);
+			col = mix(rock, turf_c, turf) * grit;
 			// Snow holds on gentle slopes above a ragged line, gullies stay dark.
 			float line = snow_line + (fx_fbm2(p * 0.003, 4) - 0.5) * 500.0;
 			float flat_ = smoothstep(0.45, 0.75, wnormal.y);
@@ -199,6 +311,7 @@ void fragment() {
 			vec3 wood = mix(wood_color, moss_color * 0.6 * (0.7 + 0.6 * fx_vnoise2(p * 0.9)), near_c * 0.6);
 			col = mix(turf_c, wood, woods);
 			turf = 1.0;
+			col *= grit;
 		}
 		ALBEDO = col;
 		BACKLIGHT = col * turf_translucency * turf * near_c;
@@ -217,8 +330,12 @@ void fragment() {
 				vec2 grad = vec2(thatch(p + vec2(0.01, 0.0)) - th0, thatch(p + vec2(0.0, 0.01)) - th0) * close * turf;
 				nr = normalize(nr + vec3(grad.x, 0.0, grad.y) * 0.25); // softer than the field's: no blades over it
 			}
-			NORMAL = normalize((VIEW_MATRIX * vec4(nr, 0.0)).xyz);
+			n = nr;
 		}
+		vec3 tilt = mix(tilt_rock * near, tilt_turf * scan, turf) + tilt_grit;
+		tilt -= dot(tilt, n) * n;
+		n = normalize(n + tilt);
+		NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 	}
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.1;

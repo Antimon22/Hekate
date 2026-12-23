@@ -58,7 +58,12 @@ var _lobby: Node3D ## the lobby on top of it (tower_lobby.gd)
 var _start: Vector3 ## the spawn on the hill in the field
 
 
+const CLIMB_ANGLE := 1.0 ## the steepest ground you can walk up on the mountains (57 degrees)
+var _floor_angle := 0.8 ## and in the field (the player's own)
+
+
 func _ready() -> void:
+	_floor_angle = player.floor_max_angle
 	_start = _hill_start()
 	player.global_position = _start
 	_place_moon()
@@ -193,6 +198,9 @@ func _process(_delta: float) -> void:
 	if _lobby and _lobby.holds(player.global_position) and _lobby.to_local(player.global_position).y < -3.0 \
 			and not (_tower.way and Vector2(_lobby.to_local(player.global_position).x, _lobby.to_local(player.global_position).z).length() > StoneTower.WAY_RAMP.x - 0.6):
 		_put_player(_lobby.start_global(), _tower.global_rotation.y)
+	# Out on the hills and the mountains he climbs steeper ground than elsewhere.
+	var q := player.global_position
+	player.floor_max_angle = CLIMB_ANGLE if maxf(absf(q.x), absf(q.z)) > terrain.size_m * 0.5 else _floor_angle
 	# Walked off the far edge of the hills (or fell through): back to the start.
 	if player.global_position.y < -200.0:
 		_put_player(_start, _start_yaw())
@@ -282,6 +290,8 @@ func crow_ground(x: float, z: float) -> float:
 				g = maxf(g, _tower.position.y + _tower.plinth_y(r))
 		return g
 	var y := terrain.get_height(x, z)
+	if x * x + z * z > _horizon.layers[0].r0 * _horizon.layers[0].r0: # the hills come up out of the field's corners
+		y = maxf(y, _horizon.ground_height(x, z))
 	return maxf(y, terrain.water_level) if terrain.lake_enabled else y
 
 
