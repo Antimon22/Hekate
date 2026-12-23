@@ -85,6 +85,11 @@ func _ready() -> void:
 	if horizon.plateau != Vector3.INF: # not on the tower's level top
 		hill_rocks.keep_clear = Vector3(horizon.plateau.x, horizon.plateau.z, horizon.plateau_radius * 1.9)
 	add_child(hill_rocks)
+	# Mist in the valleys and round the mountains.
+	var mist := MistBanks.new()
+	mist.name = "MistBanks"
+	mist.horizon = horizon
+	add_child(mist)
 	var path := FootPath.new()
 	path.name = "FootPath"
 	path.terrain = terrain

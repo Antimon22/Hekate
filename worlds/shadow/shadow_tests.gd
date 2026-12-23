@@ -1670,6 +1670,10 @@ func _climb_shots(dir: String, world: Node, horizon: Horizon) -> void:
 			["peak", peak + out * 700.0, peak, 0.2, 1.7],
 			["peak_ground", peak + out * 700.0, peak, -0.5, 1.7],
 			["air", c + out * 1300.0, c, -0.02, 330.0],
+			["repeat", c + side * 420.0, c + side * 420.0 + out * 400.0, -0.45, 45.0],
+			["repeat_moon", c - out * 420.0, c - out * 1500.0, -0.35, 60.0],
+			["skyline", c + out * 2300.0, c, 0.1, 25.0],
+			["valley", c - out * 500.0 + side * 500.0, c - out * 1800.0, 0.0, 40.0],
 			["field", Vector2.ZERO, c, 0.08, 2.5]]:
 		var e: Vector2 = v[1]
 		var d: Vector2 = ((v[2] as Vector2) - e).normalized()

@@ -7,6 +7,7 @@ render_mode cull_back;
 
 #include "res://shaders/include/noise.gdshaderinc"
 #include "res://shaders/include/fx_common.gdshaderinc"
+#include "res://worlds/shadow/terrain/mist.gdshaderinc"
 
 group_uniforms stone;
 uniform vec3 rock_color : source_color = vec3(0.27, 0.265, 0.25);
@@ -120,13 +121,16 @@ void fragment() {
 	moss *= mix(1.0, 0.6, clamp((cav - 0.5) * 2.0, 0.0, 1.0));
 	c = mix(c, moss, m);
 
-	ALBEDO = c;
+	// Out on the mountains the rocks stand in the same mist as their ground.
+	float mist = custom_ground ? mist_amount(p, dist, 1900.0) : 0.0;
+	ALBEDO = c * (1.0 - mist);
+	EMISSION = mist_color(normalize(p - CAMERA_POSITION_WORLD)) * mist;
 	ROUGHNESS = mix(mix(0.82, 0.68, speck * 0.4), 1.0, m);
 	SPECULAR = mix(0.4, 0.2, m);
 	// Velvet: moss shoots catch light at grazing angles, a little light passes the thin tips.
-	RIM = 0.55 * m;
+	RIM = 0.55 * m * (1.0 - mist);
 	RIM_TINT = 0.7;
-	BACKLIGHT = moss_tip * 0.25 * m;
+	BACKLIGHT = moss_tip * 0.25 * m * (1.0 - mist);
 
 	// Bump: stone relief, moss cushions and fuzz (only up close: it costs 8 noise lookups).
 	vec3 bn = n;

@@ -43,6 +43,7 @@ const SIZE_STEP := 1.05
 
 
 func _ready() -> void:
+	_rng.seed = rock_seed # the same solid rocks in the same places in every game (co-op)
 	_scatter.call_deferred()
 
 
